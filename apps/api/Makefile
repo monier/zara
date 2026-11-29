@@ -21,13 +21,22 @@ build: db-build
 clean:
 	rm -rf bin web-dist internal/db
 
-test:
+# Real-database tests use testcontainers-go. Under a running Podman machine (no default `bridge`
+# network, so Ryuk cannot start) point DOCKER_HOST at its socket and disable Ryuk; each test binary
+# terminates its own container. Docker, or a CI-provided DOCKER_HOST, keeps the defaults.
+test: db-build
+	@set -e; \
+	if [ -z "$$DOCKER_HOST" ] && command -v podman >/dev/null 2>&1 && [ "$$(podman machine inspect --format '{{.State}}' 2>/dev/null | head -1)" = "running" ]; then \
+	  sock=$$(podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}' 2>/dev/null | head -1); \
+	  export DOCKER_HOST="unix://$$sock" TESTCONTAINERS_RYUK_DISABLED=true; \
+	  echo "testcontainers -> podman ($$DOCKER_HOST, ryuk disabled)"; \
+	fi; \
 	go test -race ./...
 
 format:
 	gofmt -w .
 
-lint:
+lint: db-build
 	go vet ./...
 	@unformatted="$$(gofmt -l .)"; if [ -n "$$unformatted" ]; then echo "gofmt needed:"; echo "$$unformatted"; exit 1; fi
 

@@ -113,3 +113,46 @@ func TestParseLogLevel_KnowsTheFiveLevels(t *testing.T) {
 }
 
 func ptr(s string) *string { return &s }
+
+func TestLoad_TrustsNoProxyByDefault(t *testing.T) {
+	cfg, err := Load(context.Background(), lookupFrom(validEnv()))
+
+	require.NoError(t, err)
+	assert.Empty(t, cfg.TrustedProxyHeader)
+	assert.Empty(t, cfg.TrustedProxies)
+}
+
+func TestLoad_ReadsTheTrustedProxySetting(t *testing.T) {
+	env := validEnv()
+	env["TRUSTED_PROXY_HEADER"] = "x-forwarded-for"
+	env["TRUSTED_PROXY_CIDRS"] = "10.0.0.0/8, 192.168.1.7 ,fd00::/8"
+
+	cfg, err := Load(context.Background(), lookupFrom(env))
+
+	require.NoError(t, err)
+	assert.Equal(t, "X-Forwarded-For", cfg.TrustedProxyHeader)
+	require.Len(t, cfg.TrustedProxies, 3)
+	assert.Equal(t, "10.0.0.0/8", cfg.TrustedProxies[0].String())
+	assert.Equal(t, "192.168.1.7/32", cfg.TrustedProxies[1].String())
+	assert.Equal(t, "fd00::/8", cfg.TrustedProxies[2].String())
+}
+
+func TestLoad_RefusesAProxyHeaderWithoutTrustedProxies(t *testing.T) {
+	env := validEnv()
+	env["TRUSTED_PROXY_HEADER"] = "X-Forwarded-For"
+
+	_, err := Load(context.Background(), lookupFrom(env))
+
+	require.ErrorIs(t, err, ErrInvalidConfig)
+	assert.Contains(t, err.Error(), "TRUSTED_PROXY_CIDRS")
+}
+
+func TestLoad_RefusesAMalformedProxyNetwork(t *testing.T) {
+	env := validEnv()
+	env["TRUSTED_PROXY_HEADER"] = "X-Forwarded-For"
+	env["TRUSTED_PROXY_CIDRS"] = "10.0.0.0/33"
+
+	_, err := Load(context.Background(), lookupFrom(env))
+
+	require.ErrorIs(t, err, ErrInvalidConfig)
+}

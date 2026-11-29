@@ -29,6 +29,8 @@ Read once in `internal/framework/config`. Secrets go through `SecretProvider`
 | `PORT` | no (`8080`) | Listen port inside the container |
 | `WEB_DIR` | no (`/app/web`) | Folder of the built web app |
 | `LOG_LEVEL` | no (`info`) | `verbose`, `debug`, `info`, `warning`, `error` |
+| `TRUSTED_PROXY_HEADER` | no (empty) | Header carrying the client address set by a reverse proxy (e.g. `X-Forwarded-For`); empty = the connection peer is the client |
+| `TRUSTED_PROXY_CIDRS` | with the header | Comma-separated networks of the proxies allowed to set it; the header of any other peer is ignored |
 
 ## Database
 
@@ -42,9 +44,37 @@ Read once in `internal/framework/config`. Secrets go through `SecretProvider`
   schema-qualified migrations; here goose runs in-process and the table lives with the data.
 - `sqlc` runs in its official image (`make db-build`) and writes `internal/db` (git-ignored).
 
+## Accounts and access
+
+- Zero knowledge: register, login and key changes carry an auth key, never a password; the server
+  stores only `security.HashAuthKey` (Argon2id, PHC string) of it. Session tokens and client
+  addresses are stored only as keyed hashes (`security.KeyedHasher`, HMAC under `APP_SECRET`).
+- Effective permissions are computed in one place: `services.effectivePermissions` over the
+  `ListEffectivePermissions` query (only an `active` account's role grants anything), and checked in
+  one place: `services.HasPermission` (`Global-ReadWrite` passes every check). Guards:
+  `AuthMiddleware.RequireSession` / `RequirePermission(code)` in `controllers/router.go`.
+- Writes sit behind `httpx.RequireCSRFHeader` (`X-Zara-Csrf: 1`). Request bodies are decoded with
+  `httpx.DecodeJSON` (unknown fields refused, 16 KiB cap) and validated by struct tags
+  (`framework/validation`, rule `b64url=N` for byte values).
+- Automatic approval is read through `services.RegistrationPolicy`; the composition root wires
+  `FixedRegistrationPolicy(false)` until the settings table drives it.
+- HTTP methods are `GET`, `POST`, `PUT`, `DELETE` only; plan section 5's `PATCH` routes map to `PUT`
+  (see the draft 3 recommendations).
+
+## Tests
+
+- `internal/framework/database/dbtest` starts one PostgreSQL container per test binary
+  (testcontainers-go) and gives each test a freshly migrated schema; packages using it terminate the
+  container in `TestMain`. `make test` wires Podman (`DOCKER_HOST`, Ryuk disabled) when a Podman
+  machine runs.
+- Controllers are tested with fake services (`controllers/fakes_test.go`); services against the
+  real database.
+
 ## Statelessness
 
 Nothing that matters lives in process memory: no in-process cache, limiter or generated secret.
+Sessions, rate-limit events and the instance salt are rows; expiry and rate windows use the
+database clock so instances agree.
 The only per-process state is "this instance has finished migrating", which gates readiness.
 
 ## Context

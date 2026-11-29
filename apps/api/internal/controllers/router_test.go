@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"zara/api/internal/framework/httpx"
+	"zara/api/internal/framework/validation"
 	"zara/api/internal/services"
 )
 
@@ -26,10 +27,19 @@ var webApp = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 })
 
 func router(out services.HealthOutputs) http.Handler {
+	return accountRouter(out, &fakeAccounts{}, &fakeSessions{})
+}
+
+func accountRouter(out services.HealthOutputs, accounts *fakeAccounts, sessions *fakeSessions) http.Handler {
+	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	return NewRouter(RouterDeps{
-		Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
-		Health: NewHealthController(fixedHealth(out), "1.2.3"),
-		WebApp: webApp,
+		Logger:     logger,
+		Health:     NewHealthController(fixedHealth(out), "1.2.3"),
+		Auth:       NewAuthMiddleware(sessions, logger),
+		Config:     NewConfigController(fakeInstance{}, logger),
+		Account:    NewAuthController(accounts, validation.New(), httpx.NewClientAddressResolver("", nil), logger),
+		AdminUsers: NewAdminUsersController(fakeUserAdmin{}, logger),
+		WebApp:     webApp,
 	})
 }
 

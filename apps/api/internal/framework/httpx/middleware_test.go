@@ -90,3 +90,24 @@ func TestRequestLogger_ReplacesAMalformedCorrelationId(t *testing.T) {
 	require.Len(t, id, 24)
 	assert.NotContains(t, id, " ")
 }
+
+func TestRequireCSRFHeader_RefusesWritesWithoutTheHeader(t *testing.T) {
+	handler := RequireCSRFHeader(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, httptest.NewRequest(method, "/api/v1/auth/logout", nil))
+		assert.Equal(t, http.StatusForbidden, recorder.Code, method)
+
+		recorder = httptest.NewRecorder()
+		request := httptest.NewRequest(method, "/api/v1/auth/logout", nil)
+		request.Header.Set(CSRFHeader, "1")
+		handler.ServeHTTP(recorder, request)
+		assert.Equal(t, http.StatusNoContent, recorder.Code, method)
+	}
+
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil))
+	assert.Equal(t, http.StatusNoContent, recorder.Code)
+}

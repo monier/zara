@@ -18,6 +18,16 @@ The root `AGENTS.md` applies in full. This file adds only what is specific to th
   (Argon2id), never write a primitive by hand, and never change a label, nonce or AAD layout
   without regenerating `vectors.ts` with `scripts/generate-crypto-vectors.mjs` (vaults already
   stored would no longer open).
+- Auth: `hooks/useAuth.tsx` is the one auth context (`{state, register, signIn, signOut,
+changePassword}`); it revalidates the account with `GET /auth/me` on start, so permissions are
+  never a stale snapshot. The account key lives only in the key store (`ACCOUNT_KEY_ID`), put at
+  sign-in or registration and cleared at sign-out or when a session call answers `401`
+  (`setSessionEndedHandler`). A valid session without the key here signs out ("sign in again to
+  unlock"). Never store a password, a KEK or an auth key anywhere.
+- Routing is path-based on the History API (`services/navigation.ts`, `hooks/usePath.ts`); the
+  guard `allowedPath` in `App.tsx` decides where each auth state may be. Gate UI on
+  `hasPermission(account, code)` (`services/permissions.ts`), never on a role name.
+- All `fetch` goes through `services/api/client.ts` (adds `X-Zara-Csrf: 1` on writes).
 - Crypto unit tests run in the Vitest `node` environment (`// @vitest-environment node`): WebCrypto
   and `Blob` come from Node, IndexedDB from `fake-indexeddb`.
 

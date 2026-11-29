@@ -24,6 +24,7 @@ graph TD
     API -- "pgx pool, search_path=zara" --> DB
     Adminer --> DB
     E2E -- "localhost:5600 → api:8080" --> API
+    E2E -. "assertions only (zara_e2e)" .-> DB
     E2E -. "allure-results (bind mount)" .-> Allure
 ```
 
@@ -40,6 +41,19 @@ graph TD
   kept across reloads in the IndexedDB database `zara-keys`. The layouts (labels, nonces, AAD,
   wrapped-key format) are documented at the top of each file there. Nothing it produces reaches
   the server except ciphertext, the auth key, the tag, the verifier and public salts.
+- Accounts: the browser derives `MK`, the auth key and `KEK` from the password (Argon2id + HKDF),
+  creates or unwraps the account key, and keeps it as a non-extractable key in IndexedDB until
+  sign-out or until the server answers `401` to a session call. The API receives the auth key and
+  stores only its own Argon2id of it, plus the KDF salt, parameters and the wrapped account key.
+- Sessions are rows in PostgreSQL (`sessions`), carried by the `zara_session` cookie (`HttpOnly`,
+  `Secure`, `SameSite=Lax`, `Path=/api`, 7 days sliding). Every write needs the `X-Zara-Csrf: 1`
+  header. One middleware resolves the session, computes the effective permissions with the single
+  `ListEffectivePermissions` query, and guards routes (`Global-ReadWrite` passes every check).
+- Rate limits (register 5/hour, failed sign-ins 10/15 min, prelogin 30/10 min, per client address)
+  are counted in `rate_events`. The client address is the connection peer, or the right-most entry
+  of `TRUSTED_PROXY_HEADER` when the peer is inside `TRUSTED_PROXY_CIDRS`.
+- The e2e project runs two extra API instances: `api-peer` (same database, proves nothing is held
+  in process memory) and `api-race` (its own empty schema, for the first-account race).
 - Planned (later drafts): ciphertext-only vault storage in PostgreSQL and a shared blob volume
   (`BLOB_DIR`); server-sent events fanned out through PostgreSQL `LISTEN/NOTIFY`; River periodic
   retention jobs; an `oidc-simulator` app (port 5601) for single sign-on in development and e2e.

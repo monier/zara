@@ -1,6 +1,14 @@
 # Runtime image of the Zara API serving the web app (Option B). `make start` / `make e2e-run` build
 # apps/web and stage its dist/ into apps/api/web-dist (_stage-frontend); this file compiles the API
 # and packages both. The original Dockerfile (API only) is unchanged. Build context: apps/api.
+# sqlc generates internal/db from the migrations and queries (git-ignored, never committed).
+FROM docker.io/sqlc/sqlc:1.31.1 AS sqlc
+WORKDIR /src
+COPY sqlc.yaml ./
+COPY migrations ./migrations
+COPY queries ./queries
+RUN ["/workspace/sqlc", "generate"]
+
 FROM docker.io/library/golang:1.26.6-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -8,6 +16,7 @@ RUN go mod download
 COPY VERSION ./
 COPY cmd ./cmd
 COPY internal ./internal
+COPY --from=sqlc /src/internal/db ./internal/db
 COPY migrations ./migrations
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=$(cat VERSION)" -o /out/zara-api ./cmd/api
 # The staged web app, made world-readable for the non-root runtime user.

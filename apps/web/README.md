@@ -1,8 +1,9 @@
 # web
 
-The Zara single-page app: React 19, TypeScript (strict), Vite and Tailwind CSS. Today it is an empty
-shell that renders the product name; the owner app, the viewer app (`/v`) and the administration
-pages arrive with later work.
+The Zara single-page app: React 19, TypeScript (strict), Vite and Tailwind CSS. Today: sign in and
+register (`/signin`, `/register`), "Waiting for approval" (`/pending`), the forced password change
+(`/change-password`) and an empty vault list (`/`). The viewer app (`/v`) is still the bare shell;
+vaults and administration arrive with later work.
 
 ## Run
 
@@ -23,9 +24,15 @@ repository root builds and stages it.
 ```
 src/
   main.tsx        entry — mounts <App />
-  App.tsx         root component
+  App.tsx         root component, route guard (allowedPath)
   pages/          one file per screen
+  components/     app-local UI pieces (Button, TextField, AppHeader, Link, FormError)
+  hooks/          useAuth (auth context), usePath, useInstanceConfig
   services/
+    api/          the one fetch client (envelope, X-Zara-Csrf, session-ended signal) and API calls
+    account.ts    register, sign in, change password, sign out, restore session (crypto + API)
+    navigation.ts History-API routing
+    permissions.ts permission codes and hasPermission (mirrors the server)
     crypto/       browser cryptography (Argon2id, AES-GCM, HKDF, HMAC), key store — see index.ts
   strings.ts      every user-facing string (English only)
   index.css       Tailwind entry; system fonts only

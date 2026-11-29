@@ -4,9 +4,10 @@ Short-lived encrypted vaults for text and files, shared through a short link and
 password. The owner signs in; the viewer needs no account, sees changes live, and can only read and
 download. Everything is encrypted in the browser — the server stores and relays ciphertext only.
 
-> **Status:** foundation. The repository holds the scaffold — a Go API that serves an empty React
-> shell, PostgreSQL migrations, the job library wired, the security headers, and the e2e suite.
-> Accounts, vaults, sharing, files, retention and single sign-on arrive in the next steps.
+> **Status:** accounts. A Go API serving the React app; the browser cryptography; registration (the
+> first account becomes the administrator, later ones wait for approval), sign-in with server
+> sessions and database-backed rate limits — the password never reaches the server. Vaults,
+> sharing, files, administration pages, retention and single sign-on arrive in the next steps.
 
 ---
 

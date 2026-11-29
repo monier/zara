@@ -21,11 +21,20 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   projects: [
-    { name: "api", testMatch: /.*\.api\.spec\.ts/ },
+    // Runs first and alone, while the main instance has no account: scenario Accounts 01 creates
+    // the administrator every later scenario can rely on.
+    {
+      name: "first-account",
+      testMatch: /first-account\.ui\.spec\.ts/,
+      use: { ...devices["Desktop Chrome"], locale: "en-GB" },
+    },
+    { name: "api", testMatch: /.*\.api\.spec\.ts/, dependencies: ["first-account"] },
     {
       name: "chromium",
       testMatch: /.*\.ui\.spec\.ts/,
+      testIgnore: /first-account\.ui\.spec\.ts/,
       use: { ...devices["Desktop Chrome"], locale: "en-GB" },
+      dependencies: ["first-account"],
     },
   ],
 });

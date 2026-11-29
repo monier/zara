@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -30,6 +32,12 @@ type Config struct {
 	LogLevel slog.Level
 	// WebDir is the folder holding the built web app (index.html and assets/).
 	WebDir string
+	// TrustedProxyHeader names the request header carrying the client address set by a trusted
+	// reverse proxy (e.g. X-Forwarded-For). Empty: the connection's peer address is the client.
+	TrustedProxyHeader string
+	// TrustedProxies lists the peer networks whose TrustedProxyHeader is believed. The header of
+	// any other peer is ignored.
+	TrustedProxies []netip.Prefix
 }
 
 // ErrInvalidConfig wraps every configuration error.
@@ -78,14 +86,53 @@ func Load(ctx context.Context, lookup LookupFunc) (Config, error) {
 		return Config{}, fmt.Errorf("%w: %w", ErrInvalidConfig, err)
 	}
 
+	proxyHeader := get("TRUSTED_PROXY_HEADER", "")
+	if proxyHeader != "" {
+		proxyHeader = http.CanonicalHeaderKey(proxyHeader)
+	}
+	proxies, err := parsePrefixes(get("TRUSTED_PROXY_CIDRS", ""))
+	if err != nil {
+		return Config{}, fmt.Errorf("%w: TRUSTED_PROXY_CIDRS: %w", ErrInvalidConfig, err)
+	}
+	if proxyHeader != "" && len(proxies) == 0 {
+		return Config{}, fmt.Errorf("%w: TRUSTED_PROXY_HEADER needs TRUSTED_PROXY_CIDRS (the proxies allowed to set it)", ErrInvalidConfig)
+	}
+
 	return Config{
-		Port:        port,
-		AppSecret:   appSecret,
-		DatabaseURL: databaseURL,
-		DBSchema:    schema,
-		LogLevel:    level,
-		WebDir:      get("WEB_DIR", "/app/web"),
+		Port:               port,
+		AppSecret:          appSecret,
+		DatabaseURL:        databaseURL,
+		DBSchema:           schema,
+		LogLevel:           level,
+		WebDir:             get("WEB_DIR", "/app/web"),
+		TrustedProxyHeader: proxyHeader,
+		TrustedProxies:     proxies,
 	}, nil
+}
+
+// parsePrefixes reads a comma-separated list of CIDR networks; a bare address is a single host.
+func parsePrefixes(value string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, part := range strings.Split(value, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if !strings.Contains(part, "/") {
+			addr, err := netip.ParseAddr(part)
+			if err != nil {
+				return nil, fmt.Errorf("%q is not an address or a network", part)
+			}
+			out = append(out, netip.PrefixFrom(addr.Unmap(), addr.Unmap().BitLen()))
+			continue
+		}
+		prefix, err := netip.ParsePrefix(part)
+		if err != nil {
+			return nil, fmt.Errorf("%q is not an address or a network", part)
+		}
+		out = append(out, prefix.Masked())
+	}
+	return out, nil
 }
 
 // LevelVerbose sits below debug, matching the observability standard's five levels.

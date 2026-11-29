@@ -1,4 +1,5 @@
-# Allow-list: the image needs the Go sources, the migrations, VERSION and the staged web app.
+# Allow-list: the image needs the Go sources, the migrations and queries (sqlc runs in the image),
+# VERSION and the staged web app. Generated code and test support are rebuilt or left out.
 *
 !go.mod
 !go.sum
@@ -6,5 +7,9 @@
 !cmd/
 !internal/
 !migrations/
+!queries/
+!sqlc.yaml
 !web-dist/
 **/*_test.go
+internal/db/
+internal/framework/database/dbtest/

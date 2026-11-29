@@ -29,6 +29,8 @@ import (
 	"zara/api/internal/framework/httpx"
 	"zara/api/internal/framework/jobs"
 	"zara/api/internal/framework/logging"
+	"zara/api/internal/framework/security"
+	"zara/api/internal/framework/validation"
 	"zara/api/internal/services"
 	"zara/api/migrations"
 )
@@ -91,10 +93,21 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, migrator 
 	}
 
 	health := services.NewHealthService([]services.DependencyProbe{database.NewProbe(pool)}, migrator, logger)
+	hasher := security.NewKeyedHasher(cfg.AppSecret)
+	// Automatic approval is off until the settings work reads registration.autoApprove (draft 4).
+	policy := services.NewFixedRegistrationPolicy(false)
+	sessions := services.NewSessionService(pool, hasher)
+	accounts := services.NewAccountService(pool, sessions, services.NewPostgresRateLimiter(pool), policy, hasher, logger)
+	addresses := httpx.NewClientAddressResolver(cfg.TrustedProxyHeader, cfg.TrustedProxies)
+
 	router := controllers.NewRouter(controllers.RouterDeps{
-		Logger: logger,
-		Health: controllers.NewHealthController(health, version),
-		WebApp: httpx.WebApp(cfg.WebDir),
+		Logger:     logger,
+		Health:     controllers.NewHealthController(health, version),
+		Auth:       controllers.NewAuthMiddleware(sessions, logger),
+		Config:     controllers.NewConfigController(services.NewInstanceService(pool, policy), logger),
+		Account:    controllers.NewAuthController(accounts, validation.New(), addresses, logger),
+		AdminUsers: controllers.NewAdminUsersController(services.NewUserAdminService(pool), logger),
+		WebApp:     httpx.WebApp(cfg.WebDir),
 	})
 
 	server := &http.Server{

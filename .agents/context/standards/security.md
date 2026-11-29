@@ -33,7 +33,15 @@ No `Server` header and no header naming or describing the product.
 
 - The request log records method, path, status, size, duration and a correlation id
   (`X-Correlation-Id`) — never the query string, a body, a fragment, a verifier, an auth key or a tag.
-- Client IP addresses are stored and logged only as a keyed hash (from the rate-limit work on).
-- Rate limits (prelogin, login, register, hello, unlock) are counted in the database.
+- Client IP addresses are stored only as a keyed hash (HMAC under `APP_SECRET`) and never logged.
+  The address is the connection peer unless the peer is a trusted proxy (`TRUSTED_PROXY_HEADER`,
+  `TRUSTED_PROXY_CIDRS`).
+- Rate limits are counted in the database: register 5 per address per hour, failed sign-ins and key
+  changes 10 per 15 minutes, prelogin 30 per 10 minutes (hello and unlock come with sharing).
+- Sessions: random token in the `zara_session` cookie (`HttpOnly`, `Secure`, `SameSite=Lax`,
+  `Path=/api`, 7 days sliding); only its keyed hash is stored. Every write needs `X-Zara-Csrf: 1`.
+- Accounts: the server stores Argon2id of the auth key, never the password; wrong password, unknown
+  email and disabled account answer the same `401 INVALID_CREDENTIALS`, and an unknown email costs
+  the same Argon2id time. Prelogin answers an unknown email with a stable fake salt.
 - OIDC: issuer discovery over HTTPS only, `state`, `nonce`, PKCE, exact redirect URI, ID-token
   signature, issuer, audience and expiry checked.
