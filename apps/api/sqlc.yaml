@@ -1,0 +1,14 @@
+# sqlc generates type-safe Go from queries/*.sql against the goose migrations (`make db-build`).
+# The generated package (internal/db) is regenerated, never hand-edited, and git-ignored.
+version: "2"
+sql:
+  - engine: postgresql
+    schema: migrations
+    queries: queries
+    gen:
+      go:
+        package: db
+        out: internal/db
+        sql_package: pgx/v5
+        emit_interface: true
+        emit_json_tags: false

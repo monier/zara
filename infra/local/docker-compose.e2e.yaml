@@ -1,0 +1,52 @@
+# Local end-to-end environment — layered on infra/local/docker-compose.yaml.
+# Run with: docker compose -f docker-compose.yaml -f docker-compose.e2e.yaml
+# Usage: make e2e-run
+# See the runner's stacks/e2e.md for what this override adds, reconfigures, and omits, and for the
+# isolated/ephemeral-instance rules.
+
+# Distinct project name → the e2e instance gets its own containers, network, and
+# volumes, fully disjoint from the dev instance (whose project is zara).
+name: zara-e2e
+
+services:
+  # The containerised e2e runner — built from the e2e app, runs Playwright
+  # against the rest of the stack and exits with the suite's exit code.
+  e2e:
+    build:
+      context: ../../e2e
+    environment:
+      E2E_ARTIFACTS_TARGET_TYPE: ${E2E_ARTIFACTS_TARGET_TYPE}
+      E2E_ARTIFACTS_TARGET: ${E2E_ARTIFACTS_TARGET}
+      E2E_ARTIFACTS_RETENTION_COUNT: ${E2E_ARTIFACTS_RETENTION_COUNT:-2}
+      E2E_RUN_ID: ${E2E_RUN_ID}
+      # Through scripts/forward.mjs: localhost is a secure context for the browser (WebCrypto).
+      BASE_URL: http://localhost:5600
+    volumes:
+      # The host target is mounted onto the container's artifacts dir: LOCAL_FOLDER delivery is the mount.
+      - ${E2E_ARTIFACTS_HOST_DIR:-../../e2e/artifacts}:/app/artifacts
+    depends_on:
+      api:
+        condition: service_healthy
+
+  # Ephemeral, disjoint database: its own name and no named volume.
+  postgres:
+    ports: !reset []
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}_e2e
+    volumes: !reset []
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}_e2e"]
+
+  # Reused app: no published host port; reached over the project network by name.
+  api:
+    ports: !reset []
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}_e2e?sslmode=disable
+
+# Dev tools (adminer, allure) carry the `tools` profile, which the e2e run never enables.
+
+# No route out of the e2e instance: the browser included, everything works offline — which is also
+# what proves the page makes no request to another origin.
+networks:
+  default:
+    internal: true

@@ -1,0 +1,87 @@
+# Local development environment.
+# Runs all apps as containers.
+# Uses root .env for all configuration — run `make init-env` first.
+# Usage: make start | make shutdown
+
+name: zara
+
+services:
+  # PostgreSQL stays on the Compose network: no host port is published, so it never collides with
+  # another stack's database. Inspect it through Adminer (tools profile).
+  postgres:
+    image: docker.io/library/postgres:18-alpine
+    # Do not use env_file — list all variables explicitly
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # The Go API, serving the built web app (Option B: apps/web is staged into apps/api/web-dist).
+  api:
+    build:
+      context: ../../apps/api
+      dockerfile: Dockerfile.with-frontend
+    environment:
+      APP_SECRET: ${APP_SECRET}
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
+      DB_SCHEMA: ${DB_SCHEMA}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      PORT: "8080"
+      WEB_DIR: /app/web
+    ports:
+      - "${API_HOST_PORT}:8080"
+    healthcheck:
+      test: ["CMD", "/app/zara-api", "healthcheck"]
+      interval: 3s
+      timeout: 4s
+      retries: 40
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Database UI with auto-login (ai-assist tool snapshot `adminer`) — a dev tool, excluded from the
+  # e2e instance by its profile. `make start` enables the `tools` profile.
+  adminer:
+    profiles: [tools]
+    build:
+      context: ../../tools/adminer
+    environment:
+      DB_HOST: postgres
+      DB_USER: ${POSTGRES_USER}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      DB_NAME: ${POSTGRES_DB}
+      ADMINER_DEFAULT_SERVER: postgres
+    ports:
+      - "${ADMINER_HOST_PORT}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Persistent Allure history/trends dashboard (ai-assist tool snapshot `allure`) — a dev tool,
+  # excluded from the e2e instance by its profile. Serves the generated report only.
+  allure:
+    profiles: [tools]
+    build:
+      context: ../../tools/allure
+    environment:
+      E2E_ARTIFACTS_RETENTION_COUNT: ${E2E_ARTIFACTS_RETENTION_COUNT:-2}
+    volumes:
+      # Read-write: the dashboard injects history/ into the results for trends.
+      - ../../e2e/artifacts/allure-results:/results
+      - ../../e2e/artifacts/allure-report:/report
+    ports:
+      - "${ALLURE_HOST_PORT}:5050"
+
+volumes:
+  postgres-data:
+
+# Do NOT pin the default network's `name:`. Compose scopes the default network per project
+# (`<project>_default`), which keeps the dev stack (project `zara`) and the ephemeral e2e
+# stack (project `zara-e2e`) on fully isolated networks.

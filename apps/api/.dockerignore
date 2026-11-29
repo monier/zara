@@ -1,0 +1,10 @@
+# Allow-list: the image needs the Go sources, the migrations, VERSION and the staged web app.
+*
+!go.mod
+!go.sum
+!VERSION
+!cmd/
+!internal/
+!migrations/
+!web-dist/
+**/*_test.go

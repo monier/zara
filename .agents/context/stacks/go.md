@@ -1,0 +1,18 @@
+# Context: Stack — Go (apps/api)
+
+The runner's `stacks/go.md` applies in full; this file adds the repository's specifics. App rules
+(configuration, migrations, statelessness) are in `apps/api/AGENTS.md`.
+
+| Concern | Choice |
+|---|---|
+| Go | 1.26 on the host and in the build image (`golang:1.26.6-alpine`); module `zara/api` |
+| Router | `chi` v5 — `/api` sub-router with `NoStore`, envelope `NOT_FOUND` / `METHOD_NOT_ALLOWED` handlers |
+| Database | `pgx` v5 pool, `search_path` = `DB_SCHEMA`; `sqlc` (image `sqlc/sqlc:1.31.1`) once queries exist |
+| Migrations | `goose` v3 provider over embedded `migrations/*.sql`, version table `<DB_SCHEMA>.goose_db_version`; then `rivermigrate` |
+| Jobs | `River` v0.51 — insert-only client until the first worker; durable in PostgreSQL |
+| Logging | `log/slog` JSON on stdout, level from `LOG_LEVEL`; OpenTelemetry bridge deferred to the observability work |
+| Tests | `testing` + `testify`, `go test -race`; real-database tests with `testcontainers-go` arrive with the first tables (Podman wiring per the runner's `stacks/go.md` → Testing) |
+| Image | Multi-stage build, final stage `gcr.io/distroless/static-debian12:nonroot`; health check = `zara-api healthcheck` |
+
+Version: `apps/api/VERSION`, stamped with `-ldflags "-X main.version=…"` and returned by
+`GET /api/v1/health`.

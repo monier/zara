@@ -1,0 +1,23 @@
+# Runtime image of the Zara API serving the web app (Option B). `make start` / `make e2e-run` build
+# apps/web and stage its dist/ into apps/api/web-dist (_stage-frontend); this file compiles the API
+# and packages both. The original Dockerfile (API only) is unchanged. Build context: apps/api.
+FROM docker.io/library/golang:1.26.6-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY VERSION ./
+COPY cmd ./cmd
+COPY internal ./internal
+COPY migrations ./migrations
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=$(cat VERSION)" -o /out/zara-api ./cmd/api
+# The staged web app, made world-readable for the non-root runtime user.
+COPY web-dist /out/web
+RUN test -f /out/web/index.html && chmod -R a+rX /out/web
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /out/zara-api /app/zara-api
+COPY --from=build /out/web /app/web
+ENV PORT=8080 WEB_DIR=/app/web
+EXPOSE 8080
+USER nonroot:nonroot
+ENTRYPOINT ["/app/zara-api"]

@@ -1,0 +1,19 @@
+# e2e
+
+The containerised Playwright suite covering the whole repository. It never runs on the host:
+`make e2e-run` at the repository root builds it, starts an isolated, ephemeral Compose project
+(`zara-e2e`: its own network with no route out, its own empty database), runs the suite, writes the
+run folder to `e2e/artifacts/<UTC timestamp>/`, then disposes of every container, image, volume
+and network it created.
+
+| Path | Holds |
+|---|---|
+| `tests/<slice>/` | Specs: `*.ui.spec.ts` (browser, video + step screenshots) and `*.api.spec.ts` (every call logged to `logs/api/`) |
+| `pages/` | Page objects — no selector lives in a spec |
+| `fixtures/test.ts` | `snap`, `api`, `expectAccessible` (axe) |
+| `helpers/artifacts.ts` | Run folder, retention count, base URL |
+| `scripts/run.sh` | Container entry: forward, wait for readiness, run, rotate, refresh the shared Allure results |
+| `artifacts/` | Run folders (2 kept) and the Allure dashboard's results/report (git-ignored) |
+
+The persistent Allure dashboard (`make start`, http://localhost:2601) shows the latest run with
+its trend. `make e2e-clean` resets execution results.

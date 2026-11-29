@@ -1,0 +1,94 @@
+# zara
+
+Short-lived encrypted vaults for text and files, shared through a short link and a 6-character
+password. The owner signs in; the viewer needs no account, sees changes live, and can only read and
+download. Everything is encrypted in the browser — the server stores and relays ciphertext only.
+
+> **Status:** foundation. The repository holds the scaffold — a Go API that serves an empty React
+> shell, PostgreSQL migrations, the job library wired, the security headers, and the e2e suite.
+> Accounts, vaults, sharing, files, retention and single sign-on arrive in the next steps.
+
+---
+
+## Repository Layout
+
+| Path | Description |
+|---|---|
+| `apps/api/` | Go backend — the HTTP API under `/api/v1`, and the host of the built web app |
+| `apps/web/` | React + TypeScript + Vite + Tailwind single-page app |
+| `e2e/` | Containerised Playwright suite (`make e2e-run`) |
+| `tools/` | Adminer and the Allure dashboard (ai-assist tool snapshots, dev stack only) |
+| `docs/` | Architecture and database diagrams |
+| `infra/local/` | Local Compose stacks (dev and ephemeral e2e) |
+| `plans/` | AI-generated plans (git-ignored) |
+| `temp/` | Skill input files (git-ignored) |
+| `.agents/` | AI framework — skills, context, and adapters |
+
+---
+
+## Prerequisites
+
+`git`, GNU `make`, Podman (or Docker) with Compose, Go 1.26, Node.js with npm. PostgreSQL runs in
+Compose; nothing else is installed on the machine.
+
+---
+
+## Quick start
+
+```bash
+make init-env   # creates .env from .env.example and generates APP_SECRET
+make install
+make start      # builds the web app, stages it into the API image, starts the stack
+```
+
+Then open http://localhost:5600. `make shutdown` stops the stack.
+
+| URL | What |
+|---|---|
+| http://localhost:5600 | Zara (the API serves the web app; the API itself is under `/api/v1`) |
+| http://localhost:2600 | Adminer (database UI, auto-login) |
+| http://localhost:2601 | Allure dashboard (latest e2e run and trend) |
+
+For frontend work with hot reload: keep the stack running and run `npm run dev` in `apps/web`
+(http://localhost:3600, `/api` proxied to 5600).
+
+---
+
+## Configuration
+
+All configuration comes from the environment (`.env`, synced from `.env.example` by
+`make init-env`). The API **refuses to start without `APP_SECRET`** and never generates secrets at
+boot, so any number of instances share the same configuration. See `apps/api/AGENTS.md` for every
+variable.
+
+---
+
+## Available Make targets
+
+| Target | Description |
+|---|---|
+| `init-env` | Create or sync `.env` from `.env.example`; generate empty local secrets |
+| `install` | Install all dependencies |
+| `build` | Build all apps, tools, and the e2e app |
+| `start` | Stage the web app, pull registry images, (re)build and (re)create app containers, then print the app URLs |
+| `update` | Same as `start` (shared recipe) |
+| `shutdown` | Stop the stack |
+| `prune` | Remove the stack's containers, locally built images and networks (volumes kept) |
+| `teardown` | Remove everything the stack created, volumes included |
+| `urls` | Print where the running apps are reachable (read from `.env`) |
+| `test` | Run all unit tests |
+| `lint` | Lint all apps (`go vet`/`gofmt`, ESLint, Prettier) |
+| `format` | Format all sources |
+| `check` | Full quality gate (clean → install → format → lint → build → test) |
+| `db-migrate` | Create the schema if absent and run pending migrations |
+| `db-reset` | Reset the schema to match committed migrations |
+| `e2e-run` | Build and run the containerised e2e suite in an ephemeral instance; artefacts land in a timestamped run folder under `E2E_ARTIFACTS_TARGET`, then the whole instance (containers, images, volumes, network) is disposed of |
+| `e2e-clean` | Reset e2e execution results (run folders, saved auth, `allure-results`), keeping the git-ignored `e2e/artifacts/` folder and the bind-mounted Allure directories |
+
+---
+
+## Contributing
+
+- Read `AGENTS.md` first.
+- Keep `docs/database.md` and `docs/architecture.md` up to date with any model or app changes.
+- Run `make check` and `make e2e-run` before pushing.
