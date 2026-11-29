@@ -18,6 +18,8 @@ type RouterDeps struct {
 	Config     *ConfigController
 	Account    *AuthController
 	AdminUsers *AdminUsersController
+	// AdminSettings serves the instance settings (plan section 9.1).
+	AdminSettings *AdminSettingsController
 	// WebApp serves the built single-page app for every path outside /api.
 	WebApp http.Handler
 }
@@ -59,7 +61,23 @@ func NewRouter(deps RouterDeps) http.Handler {
 				})
 
 				authed.With(deps.Auth.RequireSession).Get("/auth/me", deps.Account.Me)
-				authed.With(deps.Auth.RequirePermission(services.PermissionGlobalReadWrite)).Get("/admin/users", deps.AdminUsers.List)
+
+				// Administration: Global-ReadWrite on every route; writes also need the anti-forgery
+				// header. Plan section 5's PATCH routes are PUT (full replacement).
+				authed.Route("/admin", func(admin chi.Router) {
+					admin.Use(deps.Auth.RequirePermission(services.PermissionGlobalReadWrite))
+					admin.Get("/users", deps.AdminUsers.List)
+					admin.Get("/settings", deps.AdminSettings.Get)
+					admin.Group(func(writes chi.Router) {
+						writes.Use(httpx.RequireCSRFHeader)
+						writes.Post("/users", deps.AdminUsers.Create)
+						writes.Put("/users/{id}", deps.AdminUsers.Update)
+						writes.Delete("/users/{id}", deps.AdminUsers.Delete)
+						writes.Post("/users/{id}/approve", deps.AdminUsers.Approve)
+						writes.Post("/users/{id}/reset-password", deps.AdminUsers.ResetPassword)
+						writes.Put("/settings", deps.AdminSettings.Put)
+					})
+				})
 			})
 		})
 	})

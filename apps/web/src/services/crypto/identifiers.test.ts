@@ -6,6 +6,7 @@ import {
   buildShareLink,
   formatVaultId,
   generateSharePassword,
+  generateTemporaryPassword,
   generateVaultId,
   normalizeSharePassword,
   parseShareLink,
@@ -48,6 +49,14 @@ describe("generateSharePassword", () => {
     const expected = (samples * 6) / SHARE_PASSWORD_ALPHABET.length;
     expect([...counts.keys()].sort().join("")).toBe([...SHARE_PASSWORD_ALPHABET].sort().join(""));
     for (const n of counts.values()) expect(Math.abs(n - expected) / expected).toBeLessThan(0.12);
+  });
+});
+
+describe("generateTemporaryPassword", () => {
+  it("returns 16 symbols of A–Z a–z 0–9, different every time", () => {
+    const passwords = new Set(Array.from({ length: 50 }, () => generateTemporaryPassword()));
+    expect(passwords.size).toBe(50);
+    for (const password of passwords) expect(password).toMatch(/^[A-Za-z0-9]{16}$/);
   });
 });
 

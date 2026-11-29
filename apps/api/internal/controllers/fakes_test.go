@@ -15,10 +15,53 @@ func (fakeInstance) Config(context.Context) (services.InstanceOutputs, error) {
 	return services.InstanceOutputs{InstanceSalt: "AAAAAAAAAAAAAAAAAAAAAA", KdfParams: services.DefaultKdfParams}, nil
 }
 
-type fakeUserAdmin struct{}
+// fakeUserAdmin returns err when set, else a fixed account; it records what it was asked.
+type fakeUserAdmin struct {
+	err     error
+	created services.CreateUserInputs
+	updated services.UpdateUserInputs
+	reset   services.ResetPasswordInputs
+	deleted pgtype.UUID
+}
 
-func (fakeUserAdmin) List(context.Context, services.ListUsersInputs) (services.ListUsersOutputs, error) {
-	return services.ListUsersOutputs{Items: []services.UserSummary{{ID: "u1", Email: "admin@example.test", Role: "SuperAdmin", Status: "active", AuthMethod: "password", CreatedAt: time.Unix(0, 0)}}, Total: 1}, nil
+var adminUser = services.UserSummary{ID: "u1", Email: "admin@example.test", Role: "SuperAdmin", Status: "active", AuthMethod: "password",
+	LastAdministrator: true, CreatedAt: time.Unix(0, 0)}
+
+func (f *fakeUserAdmin) List(context.Context, services.ListUsersInputs) (services.ListUsersOutputs, error) {
+	return services.ListUsersOutputs{Items: []services.UserSummary{adminUser}, Total: 1}, f.err
+}
+func (f *fakeUserAdmin) Create(_ context.Context, in services.CreateUserInputs) (services.UserSummary, error) {
+	f.created = in
+	return adminUser, f.err
+}
+func (f *fakeUserAdmin) Update(_ context.Context, in services.UpdateUserInputs) (services.UserSummary, error) {
+	f.updated = in
+	return adminUser, f.err
+}
+func (f *fakeUserAdmin) Approve(context.Context, pgtype.UUID, pgtype.UUID) (services.UserSummary, error) {
+	return adminUser, f.err
+}
+func (f *fakeUserAdmin) Delete(_ context.Context, _ pgtype.UUID, id pgtype.UUID) error {
+	f.deleted = id
+	return f.err
+}
+func (f *fakeUserAdmin) ResetPassword(_ context.Context, in services.ResetPasswordInputs) (services.UserSummary, error) {
+	f.reset = in
+	return adminUser, f.err
+}
+
+// fakeSettings validates like the real service and keeps the last update.
+type fakeSettings struct {
+	current services.Settings
+}
+
+func (f *fakeSettings) Settings(context.Context) (services.Settings, error) { return f.current, nil }
+func (f *fakeSettings) Update(_ context.Context, _ pgtype.UUID, in services.Settings) (services.Settings, error) {
+	if err := in.Validate(); err != nil {
+		return services.Settings{}, err
+	}
+	f.current = in
+	return in, nil
 }
 
 // fakeSessions maps tokens to principals.

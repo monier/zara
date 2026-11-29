@@ -87,6 +87,14 @@ describe("allowedPath (route guard)", () => {
     ).toBe("/change-password");
   });
 
+  it("keeps the administration for Global-ReadWrite", () => {
+    const admin = user({ role: "SuperAdmin", permissions: ["Global-ReadWrite"] });
+    for (const path of ["/users", "/settings"]) {
+      expect(allowedPath({ status: "signedIn", account: user() }, path)).toBe("/");
+      expect(allowedPath({ status: "signedIn", account: admin }, path)).toBe(path);
+    }
+  });
+
   it("sends an active owner from the account screens to the vault list", () => {
     expect(allowedPath({ status: "signedIn", account: user() }, "/signin")).toBe("/");
     expect(allowedPath({ status: "signedIn", account: user() }, "/")).toBe("/");
@@ -175,6 +183,28 @@ describe("App", () => {
     await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
     await waitFor(() => expect(window.location.pathname).toBe("/signin"));
     expect(account.signOut).toHaveBeenCalled();
+  });
+
+  it("shows Users with the pending count and Settings to an administrator only", async () => {
+    setConfig({ items: [], page: { skip: 0, take: 1, total: 3 } } as unknown as typeof config);
+    account.restoreSession.mockResolvedValue({
+      kind: "signedIn",
+      account: user({ role: "SuperAdmin", permissions: ["Global-ReadWrite"] }),
+    });
+    render(<App />);
+    expect(await screen.findByRole("link", { name: "Users, 3 pending" })).toHaveAttribute(
+      "href",
+      "/users",
+    );
+    expect(screen.getByRole("link", { name: "Settings" })).toBeInTheDocument();
+  });
+
+  it("shows no administration link to a standard member", async () => {
+    account.restoreSession.mockResolvedValue({ kind: "signedIn", account: user() });
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Vaults" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Users/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Settings" })).not.toBeInTheDocument();
   });
 
   it("asks to sign in again when the account key is missing on this device", async () => {

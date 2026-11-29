@@ -26,3 +26,7 @@ DELETE FROM sessions WHERE id = @id;
 
 -- name: DeleteOtherSessions :exec
 DELETE FROM sessions WHERE user_id = @user_id AND id <> @keep_id;
+
+-- name: DeleteUserSessions :exec
+-- Revokes every session of an account at once (disable, reset), on every instance.
+DELETE FROM sessions WHERE user_id = @user_id;

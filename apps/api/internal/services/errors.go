@@ -18,3 +18,19 @@ var (
 	// ErrNotFound is a resource that does not exist.
 	ErrNotFound = errors.New("not found")
 )
+
+// Administration guards (plan section 5).
+var (
+	// ErrLastAdministrator refuses demoting, disabling or deleting the last active Global-ReadWrite
+	// account.
+	ErrLastAdministrator = errors.New("last active administrator")
+	// ErrSelfAction refuses deleting, disabling or resetting your own account from the
+	// administration.
+	ErrSelfAction = errors.New("cannot do this to your own account")
+	// ErrNotPending is an approval of an account that is not waiting for one.
+	ErrNotPending = errors.New("account not pending")
+	// ErrAccountPending is a change to a registration that must be approved or rejected first.
+	ErrAccountPending = errors.New("account pending")
+	// ErrNotPasswordAccount is a password reset of an account that signs in another way.
+	ErrNotPasswordAccount = errors.New("not a password account")
+)

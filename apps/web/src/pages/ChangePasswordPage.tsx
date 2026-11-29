@@ -5,15 +5,16 @@ import { FormError } from "../components/FormError";
 import { TextField } from "../components/TextField";
 import { useAuth } from "../hooks/useAuth";
 import { MIN_PASSWORD_LENGTH } from "../services/account";
+import type { Account } from "../services/api/auth";
 import { ApiError } from "../services/api/client";
 import { errorMessage, strings } from "../strings";
 
 /** The forced password change of an account flagged mustChangePassword, before anything else. */
 export default function ChangePasswordPage({
-  email,
+  account,
   onSignOut,
 }: {
-  email: string;
+  account: Account;
   onSignOut: () => void;
 }) {
   const { changePassword } = useAuth();
@@ -40,7 +41,7 @@ export default function ChangePasswordPage({
 
   return (
     <>
-      <AppHeader email={email} onSignOut={onSignOut} />
+      <AppHeader account={account} onSignOut={onSignOut} />
       <main className="mx-auto max-w-sm px-5 pt-16 pb-16">
         <div className="rounded-xl border border-stone-200 bg-white p-4 dark:border-stone-800 dark:bg-stone-900">
           <h1 className="mb-1 text-xl font-semibold tracking-tight">

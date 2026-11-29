@@ -20,6 +20,7 @@ export {
   buildShareLink,
   formatVaultId,
   generateSharePassword,
+  generateTemporaryPassword,
   generateVaultId,
   normalizeSharePassword,
   parseShareLink,

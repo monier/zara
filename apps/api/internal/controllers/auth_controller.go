@@ -157,24 +157,11 @@ func (c *AuthController) SetKeys(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *AuthController) decode(w http.ResponseWriter, r *http.Request, dst any) bool {
-	if err := httpx.DecodeJSON(w, r, dst); err != nil {
-		httpx.Failure(w, http.StatusBadRequest, httpx.CodeBadRequest, "The request body is not valid JSON of the expected shape.")
-		return false
-	}
-	return true
+	return decodeBody(w, r, dst)
 }
 
 func (c *AuthController) validate(w http.ResponseWriter, req any) bool {
-	if err := c.validator.Struct(req); err != nil {
-		var verr *validation.Error
-		message := "The request is invalid."
-		if errors.As(err, &verr) {
-			message = verr.Error() + "."
-		}
-		httpx.Failure(w, http.StatusBadRequest, httpx.CodeValidationError, message)
-		return false
-	}
-	return true
+	return validateBody(w, c.validator, req)
 }
 
 // fail maps each typed service error to its envelope; anything else is an unexpected fault.

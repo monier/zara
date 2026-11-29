@@ -19,18 +19,33 @@ import {
 /** Shortest password accepted for a new account or a new password. */
 export const MIN_PASSWORD_LENGTH = 12;
 
-/** Registers an account and keeps its new account key in this browser. */
-export async function registerAccount(email: string, password: string): Promise<api.Account> {
+/**
+ * The key material of a new account protected by `password`: a fresh salt, the derived auth key,
+ * and a new random account key wrapped under the password's key. Only this material is sent; the
+ * password and the unwrapped account key stay in this browser.
+ */
+export async function newAccountKeys(
+  password: string,
+): Promise<{ keys: api.KeyMaterial; accountKey: CryptoKey }> {
   const kdfParams = { ...DEFAULT_KDF_PARAMS };
   const kdfSalt = generateSalt();
   const { authKey, kek } = await deriveAccountKeys(password, kdfSalt, kdfParams);
   const { accountKey, wrappedAccountKey } = await createAccountKey(kek);
-  const { account } = await api.register(email, {
-    authKey: toBase64Url(authKey),
-    kdfSalt: toBase64Url(kdfSalt),
-    kdfParams,
-    wrappedAccountKey: toBase64Url(wrappedAccountKey),
-  });
+  return {
+    accountKey,
+    keys: {
+      authKey: toBase64Url(authKey),
+      kdfSalt: toBase64Url(kdfSalt),
+      kdfParams,
+      wrappedAccountKey: toBase64Url(wrappedAccountKey),
+    },
+  };
+}
+
+/** Registers an account and keeps its new account key in this browser. */
+export async function registerAccount(email: string, password: string): Promise<api.Account> {
+  const { keys, accountKey } = await newAccountKeys(password);
+  const { account } = await api.register(email, keys);
   await keyStore.put(ACCOUNT_KEY_ID, accountKey);
   return account;
 }

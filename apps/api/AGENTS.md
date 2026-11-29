@@ -56,10 +56,21 @@ Read once in `internal/framework/config`. Secrets go through `SecretProvider`
 - Writes sit behind `httpx.RequireCSRFHeader` (`X-Zara-Csrf: 1`). Request bodies are decoded with
   `httpx.DecodeJSON` (unknown fields refused, 16 KiB cap) and validated by struct tags
   (`framework/validation`, rule `b64url=N` for byte values).
-- Automatic approval is read through `services.RegistrationPolicy`; the composition root wires
-  `FixedRegistrationPolicy(false)` until the settings table drives it.
+- Settings (plan section 9.1) are read through ONE typed accessor, `services.SettingsService.Settings`
+  (`DefaultSettingsService`, no cache): keys, defaults and bounds live in `services/settings.go`;
+  writes go through `Update`, which validates every bound (168 hours is `HardMaxLifetimeHours`,
+  also applied when reading). Automatic approval is `DefaultSettingsService` acting as the
+  `RegistrationPolicy`; `FixedRegistrationPolicy` exists for tests only.
+- User administration (`services.UserAdminService`): never returns key material; the key material
+  of a created or reset account comes from the administrator's browser. Guards: the last active
+  `Global-ReadWrite` account cannot be demoted, disabled or deleted (advisory lock
+  `LockAdministratorGuard`, then a re-count, in one transaction); nobody deletes, disables or resets
+  their own account; disabling and resetting delete the account's sessions at once.
 - HTTP methods are `GET`, `POST`, `PUT`, `DELETE` only; plan section 5's `PATCH` routes map to `PUT`
-  (see the draft 3 recommendations).
+  with the full set of mutable fields (`PUT /admin/users/{id}` = email, role, status; `PUT
+  /admin/settings` = every setting).
+- Administration routes sit in the `/admin` sub-router of `controllers/router.go`, which applies
+  `RequirePermission(Global-ReadWrite)` once; its writes add `RequireCSRFHeader`.
 
 ## Tests
 

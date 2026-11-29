@@ -1,8 +1,9 @@
 import pg from "pg";
 
 // Direct database access for the e2e suite only: assertions no screen can show (what the server
-// stores) and states no screen can set yet (approving or disabling an account before the
-// administration pages exist). The product never depends on it.
+// stores) and states no screen can set (a forced password change that keeps the account's keys).
+// Approving, disabling and creating accounts go through the administration (helpers/admin.ts).
+// The product never depends on it.
 
 const URL = process.env.E2E_DATABASE_URL ?? "";
 /** Schema of the main instance (`api`, `api-peer`). */

@@ -36,5 +36,14 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"], locale: "en-GB" },
       dependencies: ["first-account"],
     },
+    // Instance-wide state (automatic approval, limits, the last SuperAdmin): after every other
+    // project, one test at a time, so no parallel scenario sees a setting change underneath it.
+    {
+      name: "instance-wide",
+      testMatch: /.*\.serial\.spec\.ts/,
+      fullyParallel: false,
+      use: { ...devices["Desktop Chrome"], locale: "en-GB" },
+      dependencies: ["api", "chromium"],
+    },
   ],
 });

@@ -31,15 +31,21 @@ func router(out services.HealthOutputs) http.Handler {
 }
 
 func accountRouter(out services.HealthOutputs, accounts *fakeAccounts, sessions *fakeSessions) http.Handler {
+	return fullRouter(out, accounts, sessions, &fakeUserAdmin{}, &fakeSettings{current: services.DefaultSettings})
+}
+
+func fullRouter(out services.HealthOutputs, accounts *fakeAccounts, sessions *fakeSessions, users *fakeUserAdmin, settings *fakeSettings) http.Handler {
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	v := validation.New()
 	return NewRouter(RouterDeps{
-		Logger:     logger,
-		Health:     NewHealthController(fixedHealth(out), "1.2.3"),
-		Auth:       NewAuthMiddleware(sessions, logger),
-		Config:     NewConfigController(fakeInstance{}, logger),
-		Account:    NewAuthController(accounts, validation.New(), httpx.NewClientAddressResolver("", nil), logger),
-		AdminUsers: NewAdminUsersController(fakeUserAdmin{}, logger),
-		WebApp:     webApp,
+		Logger:        logger,
+		Health:        NewHealthController(fixedHealth(out), "1.2.3"),
+		Auth:          NewAuthMiddleware(sessions, logger),
+		Config:        NewConfigController(fakeInstance{}, logger),
+		Account:       NewAuthController(accounts, v, httpx.NewClientAddressResolver("", nil), logger),
+		AdminUsers:    NewAdminUsersController(users, v, logger),
+		AdminSettings: NewAdminSettingsController(settings, v, logger),
+		WebApp:        webApp,
 	})
 }
 

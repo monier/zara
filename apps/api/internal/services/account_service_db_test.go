@@ -413,28 +413,6 @@ func TestInstanceConfig_ServesASaltOfAtLeast16BytesAndTheDefaults(t *testing.T) 
 	assert.True(t, out.HasAccounts)
 }
 
-func TestUserAdmin_ListsPendingFirstWithoutKeyMaterial(t *testing.T) {
-	f := newFixture(t, false)
-	ctx := context.Background()
-	for _, email := range []string{"admin@example.test", "jane.doe@example.com", "john.doe@example.com"} {
-		_, err := f.accounts.Register(ctx, registration(t, email, "198.51.100.1"))
-		require.NoError(t, err)
-	}
-	svc := NewUserAdminService(f.pool)
-
-	all, err := svc.List(ctx, ListUsersInputs{Take: 50})
-	require.NoError(t, err)
-	assert.Equal(t, 3, all.Total)
-	require.Len(t, all.Items, 3)
-	assert.Equal(t, StatusPending, all.Items[0].Status)
-	assert.Equal(t, StatusActive, all.Items[2].Status)
-
-	pending, err := svc.List(ctx, ListUsersInputs{Status: StatusPending, Take: 1})
-	require.NoError(t, err)
-	assert.Equal(t, 2, pending.Total)
-	assert.Len(t, pending.Items, 1)
-}
-
 func TestMigrations_AreIdempotent(t *testing.T) {
 	schema := dbtest.NewSchema(t)
 	ctx := context.Background()

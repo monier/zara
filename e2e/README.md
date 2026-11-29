@@ -14,7 +14,8 @@ and network it created.
 | `fixtures/test.ts` | `snap`, `api`, `newApi`, `clientAddress`, `expectAccessible` (axe) |
 | `helpers/artifacts.ts` | Run folder, retention count, base URL |
 | `helpers/accounts.ts` | `ADMIN` (created by Accounts 01), placeholder emails, random client addresses, API registrations, session cookies |
-| `helpers/db.ts` | Database assertions and set-up of states no screen offers yet (e2e only) |
+| `helpers/admin.ts` | A SuperAdmin session through the sign-in screen, the administration API (`AdminApi`), second browser actors, `DEFAULT_SETTINGS` |
+| `helpers/db.ts` | Database assertions and the one state no screen offers (a forced password change keeping the keys; e2e only) |
 | `scripts/run.sh` | Container entry: forward, wait for readiness, run, rotate, refresh the shared Allure results |
 | `artifacts/` | Run folders (2 kept) and the Allure dashboard's results/report (git-ignored) |
 

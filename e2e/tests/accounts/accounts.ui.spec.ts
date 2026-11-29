@@ -5,6 +5,7 @@ import { chromium, type Request } from "@playwright/test";
 import * as allure from "allure-js-commons";
 import { PASSWORD, uniqueEmail } from "../../helpers/accounts";
 import { BASE_URL, RUN_DIR, slug } from "../../helpers/artifacts";
+import { adminApi } from "../../helpers/admin";
 import { columnsContaining, setAccountState } from "../../helpers/db";
 import { expect, snapPage, test } from "../../fixtures/test";
 import { AuthPage } from "../../pages/AuthPage";
@@ -65,6 +66,8 @@ test.describe("Accounts — registration, sign-in and sessions @ui", () => {
 
   test("03 Wrong password, unknown email and a disabled account are refused with the same message", async ({
     page,
+    browser,
+    newApi,
     snap,
   }) => {
     const auth = new AuthPage(page);
@@ -105,7 +108,10 @@ test.describe("Accounts — registration, sign-in and sessions @ui", () => {
     });
 
     await test.step("A disabled account is refused, even with the right password", async () => {
-      await setAccountState(email, { status: "disabled" });
+      // Approved, then disabled, through the administration.
+      const admin = await adminApi(browser, await newApi());
+      await admin.approve(email);
+      await admin.update(email, { status: "disabled" });
       await attempt("disabled-account", email, PASSWORD);
     });
 
@@ -116,6 +122,8 @@ test.describe("Accounts — registration, sign-in and sessions @ui", () => {
 
   test("04 The owner stays signed in and unlocked across a reload and a browser restart, and signing out removes the stored key", async ({
     clientAddress,
+    browser,
+    newApi,
   }, testInfo) => {
     const email = uniqueEmail("owner");
     const profile = await mkdtemp(path.join(os.tmpdir(), "zara-profile-"));
@@ -134,7 +142,7 @@ test.describe("Accounts — registration, sign-in and sessions @ui", () => {
       await test.step("Register, and be approved", async () => {
         await new AuthPage(page).register(email, PASSWORD);
         await expect(owner.pendingHeading).toBeVisible({ timeout: 15_000 });
-        await setAccountState(email, { status: "active" });
+        await (await adminApi(browser, await newApi())).approve(email);
         await page.reload();
         await expect(owner.vaultsHeading).toBeVisible();
         await snapPage(page, testInfo, ++shot, "approved-owner");

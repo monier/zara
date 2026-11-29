@@ -2,9 +2,8 @@ package services
 
 import "context"
 
-// FixedRegistrationPolicy answers a constant. Until the settings work (draft 4) reads
-// registration.autoApprove from the database, the composition root wires it with false: every
-// registration after the first waits for approval.
+// FixedRegistrationPolicy answers a constant. Production wires DefaultSettingsService
+// (registration.autoApprove); tests use this to pin the answer.
 type FixedRegistrationPolicy struct {
 	autoApprove bool
 }

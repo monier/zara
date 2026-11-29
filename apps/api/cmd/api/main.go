@@ -94,20 +94,23 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, migrator 
 
 	health := services.NewHealthService([]services.DependencyProbe{database.NewProbe(pool)}, migrator, logger)
 	hasher := security.NewKeyedHasher(cfg.AppSecret)
-	// Automatic approval is off until the settings work reads registration.autoApprove (draft 4).
-	policy := services.NewFixedRegistrationPolicy(false)
+	// The one typed settings accessor; it also answers automatic approval (registration.autoApprove).
+	settings := services.NewSettingsService(pool)
+	policy := settings
+	validator := validation.New()
 	sessions := services.NewSessionService(pool, hasher)
 	accounts := services.NewAccountService(pool, sessions, services.NewPostgresRateLimiter(pool), policy, hasher, logger)
 	addresses := httpx.NewClientAddressResolver(cfg.TrustedProxyHeader, cfg.TrustedProxies)
 
 	router := controllers.NewRouter(controllers.RouterDeps{
-		Logger:     logger,
-		Health:     controllers.NewHealthController(health, version),
-		Auth:       controllers.NewAuthMiddleware(sessions, logger),
-		Config:     controllers.NewConfigController(services.NewInstanceService(pool, policy), logger),
-		Account:    controllers.NewAuthController(accounts, validation.New(), addresses, logger),
-		AdminUsers: controllers.NewAdminUsersController(services.NewUserAdminService(pool), logger),
-		WebApp:     httpx.WebApp(cfg.WebDir),
+		Logger:        logger,
+		Health:        controllers.NewHealthController(health, version),
+		Auth:          controllers.NewAuthMiddleware(sessions, logger),
+		Config:        controllers.NewConfigController(services.NewInstanceService(pool, policy), logger),
+		Account:       controllers.NewAuthController(accounts, validator, addresses, logger),
+		AdminUsers:    controllers.NewAdminUsersController(services.NewUserAdminService(pool, logger), validator, logger),
+		AdminSettings: controllers.NewAdminSettingsController(settings, validator, logger),
+		WebApp:        httpx.WebApp(cfg.WebDir),
 	})
 
 	server := &http.Server{

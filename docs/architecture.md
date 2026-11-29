@@ -49,11 +49,22 @@ graph TD
   `Secure`, `SameSite=Lax`, `Path=/api`, 7 days sliding). Every write needs the `X-Zara-Csrf: 1`
   header. One middleware resolves the session, computes the effective permissions with the single
   `ListEffectivePermissions` query, and guards routes (`Global-ReadWrite` passes every check).
+- Administration (`/api/v1/admin/*`, `Global-ReadWrite` at the route, anti-forgery header on
+  writes): users (list, create, change email/role/status, approve, delete or reject, reset
+  password) and settings. Creating an account or resetting a password happens in the
+  administrator's browser: it generates a 16-character temporary password, derives the account's
+  key material exactly as a registration would, sends only that material, and shows the password
+  once. No administration answer carries key material. Settings live in the `settings` table and
+  are read through one typed accessor on every request (automatic approval drives registration
+  directly; the limits are enforced by the vault routes as they arrive). The header shows Users
+  (with the pending count) and Settings only to `Global-ReadWrite`.
 - Rate limits (register 5/hour, failed sign-ins 10/15 min, prelogin 30/10 min, per client address)
   are counted in `rate_events`. The client address is the connection peer, or the right-most entry
   of `TRUSTED_PROXY_HEADER` when the peer is inside `TRUSTED_PROXY_CIDRS`.
 - The e2e project runs two extra API instances: `api-peer` (same database, proves nothing is held
-  in process memory) and `api-race` (its own empty schema, for the first-account race).
+  in process memory — settings included) and `api-race` (its own empty schema, for the
+  first-account race). Scenarios that change instance-wide state (automatic approval, limits, the
+  last SuperAdmin) run last and alone, in the Playwright project `instance-wide`.
 - Planned (later drafts): ciphertext-only vault storage in PostgreSQL and a shared blob volume
   (`BLOB_DIR`); server-sent events fanned out through PostgreSQL `LISTEN/NOTIFY`; River periodic
   retention jobs; an `oidc-simulator` app (port 5601) for single sign-on in development and e2e.

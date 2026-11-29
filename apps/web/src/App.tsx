@@ -5,16 +5,21 @@ import AuthPage from "./pages/AuthPage";
 import ChangePasswordPage from "./pages/ChangePasswordPage";
 import HomePage from "./pages/HomePage";
 import PendingPage from "./pages/PendingPage";
+import SettingsPage from "./pages/SettingsPage";
+import UsersPage from "./pages/UsersPage";
 import VaultsPage from "./pages/VaultsPage";
 import { navigate } from "./services/navigation";
+import { Permissions, hasPermission } from "./services/permissions";
 import { strings } from "./strings";
 
 const SIGNED_OUT_PATHS = ["/signin", "/register"];
+/** The administration: Global-ReadWrite only (the server refuses everyone else as well). */
+const ADMIN_PATHS = ["/users", "/settings"];
 
 /**
  * The route guard: where the current auth state may be, given the requested path. Signed out →
  * sign in or register; pending → "Waiting for approval" only; must change password → that step
- * only; active → the owner app.
+ * only; active → the owner app, whose administration needs Global-ReadWrite.
  */
 export function allowedPath(state: AuthState, path: string): string | null {
   if (state.status === "loading") return null;
@@ -22,6 +27,8 @@ export function allowedPath(state: AuthState, path: string): string | null {
   const { account } = state;
   if (account.status === "pending") return "/pending";
   if (account.mustChangePassword) return "/change-password";
+  if (ADMIN_PATHS.includes(path) && !hasPermission(account, Permissions.globalReadWrite))
+    return "/";
   return ["/signin", "/register", "/pending", "/change-password"].includes(path) ? "/" : path;
 }
 
@@ -50,8 +57,10 @@ function OwnerApp() {
   const onSignOut = () => void signOut();
   if (path === "/pending") return <PendingPage email={state.account.email} onBack={onSignOut} />;
   if (path === "/change-password")
-    return <ChangePasswordPage email={state.account.email} onSignOut={onSignOut} />;
-  return <VaultsPage email={state.account.email} onSignOut={onSignOut} />;
+    return <ChangePasswordPage account={state.account} onSignOut={onSignOut} />;
+  if (path === "/users") return <UsersPage account={state.account} onSignOut={onSignOut} />;
+  if (path === "/settings") return <SettingsPage account={state.account} onSignOut={onSignOut} />;
+  return <VaultsPage account={state.account} onSignOut={onSignOut} />;
 }
 
 /** Root component. `/v` is the viewer app (no account); everything else is the owner app. */

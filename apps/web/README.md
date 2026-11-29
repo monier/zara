@@ -2,8 +2,9 @@
 
 The Zara single-page app: React 19, TypeScript (strict), Vite and Tailwind CSS. Today: sign in and
 register (`/signin`, `/register`), "Waiting for approval" (`/pending`), the forced password change
-(`/change-password`) and an empty vault list (`/`). The viewer app (`/v`) is still the bare shell;
-vaults and administration arrive with later work.
+(`/change-password`), an empty vault list (`/`), and for `Global-ReadWrite` the Users (`/users`)
+and Settings (`/settings`) pages. The viewer app (`/v`) is still the bare shell; vaults arrive with
+later work.
 
 ## Run
 
@@ -26,11 +27,12 @@ src/
   main.tsx        entry — mounts <App />
   App.tsx         root component, route guard (allowedPath)
   pages/          one file per screen
-  components/     app-local UI pieces (Button, TextField, AppHeader, Link, FormError)
+  components/     app-local UI pieces (Button, TextField, AppHeader, Link, FormError, ConfirmDialog)
   hooks/          useAuth (auth context), usePath, useInstanceConfig
   services/
     api/          the one fetch client (envelope, X-Zara-Csrf, session-ended signal) and API calls
     account.ts    register, sign in, change password, sign out, restore session (crypto + API)
+    admin.ts      create a user / reset a password with a temporary password made in this browser
     navigation.ts History-API routing
     permissions.ts permission codes and hasPermission (mirrors the server)
     crypto/       browser cryptography (Argon2id, AES-GCM, HKDF, HMAC), key store — see index.ts

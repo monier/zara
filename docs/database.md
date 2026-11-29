@@ -15,10 +15,15 @@ tables are owned by those libraries and keep their own shape (no audit columns).
 | `users` | One account. `auth_hash` = the server's Argon2id (PHC string) of the browser-derived auth key; `kdf_salt`, `kdf_params`, `wrapped_account_key` = what the browser needs to re-derive and unwrap its key | Never a password, passphrase or unwrapped key. `email` unique and lower-cased. Effective permissions come only from an `active` account's role |
 | `sessions` | Server sessions: keyed hash (HMAC under `APP_SECRET`) of the cookie token, expiry 7 days sliding (refreshed at most once a minute) | Deleting a row ends the session on every instance |
 | `rate_events` | `kind` (`register`, `sign-in-failure`, `prelogin`), keyed hash of the client address, time | Counted over a sliding window under an advisory lock per key; the address itself is never stored |
-| `settings` | `instance.salt` (32 random bytes, base64url, created once by migration `00003`) | The UI-managed keys of plan section 9.1 arrive with the administration work |
+| `settings` | `instance.salt` (32 random bytes, base64url, created once by migration `00003`); the UI-managed keys of plan section 9.1, seeded with their defaults by migration `00004`: `registration.autoApprove` (`false`), `limits.textItemBytes` (4 MiB, 1–16 MiB), `limits.fileBytes` (2 GiB, 1 MiB–2 GiB), `limits.vaultBytes` (10 GiB, 1 MiB–100 GiB), `limits.itemsPerVault` (100, 1–1000), `vault.defaultLifetimeHours` (5, 1 to the maximum), `vault.maxLifetimeHours` (168, 1–168), `accounts.retentionDays` (90, 30–365) | Values are JSON scalars, sizes in bytes. Read only through `services.SettingsService.Settings` (no cache; a missing key reads as its default, an out-of-bounds row is clamped, so 168 hours is a ceiling whatever a row says); written only by `PUT /admin/settings` after `Settings.Validate`. Re-running migrations never resets a chosen value. `instance.salt` is not an administration setting |
 
 The "first account becomes SuperAdmin" decision runs in one transaction under the advisory lock
 `7361001`, so simultaneous first registrations on any number of instances yield one SuperAdmin.
+Every administration change that could remove an active `Global-ReadWrite` account (demote,
+disable, delete) runs under the advisory lock `7361002` and re-counts the other active
+administrators inside that transaction, so two such changes can never both succeed. Disabling an
+account or resetting its password deletes its `sessions` rows in the same transaction; deleting it
+cascades them.
 
 ```mermaid
 erDiagram

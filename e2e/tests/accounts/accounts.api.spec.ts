@@ -6,7 +6,8 @@ import {
   sessionCookie,
   uniqueEmail,
 } from "../../helpers/accounts";
-import { RACE_SCHEMA, query, setAccountState } from "../../helpers/db";
+import { adminApi } from "../../helpers/admin";
+import { RACE_SCHEMA, query } from "../../helpers/db";
 import { expect, test } from "../../fixtures/test";
 
 // @api: behaviours no screen can express — simultaneous requests, limits counted across instances,
@@ -116,6 +117,7 @@ test.describe("Accounts — limits and authorisation @api", () => {
   });
 
   test("10 Only an administrator reaches the administration: a standard member, a pending registration, a forged session and a missing anti-forgery header are refused", async ({
+    browser,
     newApi,
   }) => {
     const member = await newApi({ clientAddress: newClientAddress() });
@@ -125,12 +127,14 @@ test.describe("Accounts — limits and authorisation @api", () => {
     const memberCookie = await test.step("A standard member signs in", async () => {
       const email = uniqueEmail("member");
       const registration = apiRegistration(email);
-      expect(
-        (
-          await member.post("/api/v1/auth/register", { headers: CSRF, data: registration.body })
-        ).status(),
-      ).toBe(201);
-      await setAccountState(email, { status: "active" });
+      const register = await member.post("/api/v1/auth/register", {
+        headers: CSRF,
+        data: registration.body,
+      });
+      expect(register.status()).toBe(201);
+      const id = (await register.json()).data.account.id as string;
+      const admin = await adminApi(browser, await newApi());
+      expect((await admin.call("POST", `/api/v1/admin/users/${id}/approve`)).status()).toBe(200);
       const login = await member.post("/api/v1/auth/login", {
         headers: CSRF,
         data: { email, authKey: registration.authKey },
