@@ -50,6 +50,11 @@ var vaultRoutes = []struct{ method, path, body string }{
 	{http.MethodPut, "/api/v1/vaults/" + vaultID + "/items/" + itemID, `{"baseRev":1,"encPayload":"` + sealed40 + `"}`},
 	{http.MethodDelete, "/api/v1/vaults/" + vaultID + "/items/" + itemID, ""},
 	{http.MethodPut, "/api/v1/vaults/" + vaultID + "/items/order", `{"itemIds":["` + itemID + `"]}`},
+	{http.MethodPost, "/api/v1/vaults/" + vaultID + "/items", `{"id":"` + itemID + `","type":"file","encPayload":"` + sealed40 + `","size":10,"chunkCount":1}`},
+	{http.MethodPut, "/api/v1/vaults/" + vaultID + "/items/" + itemID + "/chunks/0", strings.Repeat("c", 26)},
+	{http.MethodGet, "/api/v1/vaults/" + vaultID + "/items/" + itemID + "/upload", ""},
+	{http.MethodPost, "/api/v1/vaults/" + vaultID + "/items/" + itemID + "/complete", ""},
+	{http.MethodGet, "/api/v1/vaults/" + vaultID + "/items/" + itemID + "/chunks/0", ""},
 }
 
 func vaultRouter(vaults *fakeVaults, sessions *fakeSessions) http.Handler {

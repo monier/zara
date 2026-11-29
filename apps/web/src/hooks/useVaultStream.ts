@@ -11,6 +11,7 @@ const OWNER_EVENT_TYPES = [
   "items.reordered",
   "vault.updated",
   "vault.gone",
+  "file.progress",
   "share.rotated",
   "attempts.changed",
   "rotation.required",

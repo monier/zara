@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 
 import { Button } from "../components/Button";
 import { FormError } from "../components/FormError";
 import { ReadOnlyText } from "../components/ReadOnlyText";
+import { SharedFiles } from "../components/SharedFiles";
 import { useEventStream, type StreamEvent } from "../hooks/useEventStream";
 import { useNow } from "../hooks/useNow";
 import { ApiError } from "../services/api/client";
@@ -31,6 +32,7 @@ import {
 } from "../services/viewer";
 import { errorMessage, strings } from "../strings";
 import { formatTimeLeft } from "../utils/time";
+import { fileItems, upsertItem } from "../services/files";
 
 type Phase = "opening" | "typing" | "gate" | "open" | "unavailable";
 
@@ -57,6 +59,7 @@ const VIEWER_EVENT_TYPES = [
   "items.reordered",
   "vault.updated",
   "vault.gone",
+  "file.progress",
   "share.rotated",
 ] as const;
 
@@ -119,6 +122,8 @@ export default function ViewerPage() {
   const [name, setName] = useState("");
   const [expiresAt, setExpiresAt] = useState(0);
   const [blocks, setBlocks] = useState<Block[]>([]);
+  const [files, setFiles] = useState<VaultItem[]>([]);
+  const [openKey, setOpenKey] = useState<{ key: CryptoKey; vaultId: string } | null>(null);
   const [linkTag, setLinkTag] = useState<string | null>(null);
   const now = useNow(1000);
   const idField = useId();
@@ -173,6 +178,8 @@ export default function ViewerPage() {
       setName(title);
       setExpiresAt(Date.parse(vault.expiresAt));
       setBlocks(docs);
+      setFiles(fileItems(vault.items));
+      setOpenKey({ key, vaultId: current.vaultId });
       setPhase("open");
       setLinkTag(current.tag);
       return true;
@@ -327,6 +334,17 @@ export default function ViewerPage() {
           await toGate(strings.viewer.rotated);
           return;
         }
+        if (event.type === "file.progress") {
+          // Chunks arriving: counters only, seq does not move.
+          const progress = event.progress;
+          if (!progress || !event.itemId) return;
+          setFiles((prev) =>
+            prev.map((f) =>
+              f.id === event.itemId ? { ...f, chunksReceived: progress.received } : f,
+            ),
+          );
+          return;
+        }
         if (event.type === "hello" || event.type === "sync") {
           if (event.seq !== lastSeq.current) await reload();
           return;
@@ -340,6 +358,11 @@ export default function ViewerPage() {
         const key = vaultKey.current;
         if (event.type === "item.upserted" && event.itemId && current && key) {
           const { item } = await readShareItem(current.tag, event.itemId);
+          if (item.type === "file") {
+            lastSeq.current = event.seq;
+            setFiles((prev) => upsertItem(prev, item));
+            return;
+          }
           const doc = await openSharedText(key, current.vaultId, item);
           lastSeq.current = event.seq;
           let known = false;
@@ -354,6 +377,7 @@ export default function ViewerPage() {
           lastSeq.current = event.seq;
           const gone = event.itemId;
           setBlocks((prev) => prev.filter((b) => b.id !== gone));
+          setFiles((prev) => prev.filter((f) => f.id !== gone));
         } else {
           await reload();
         }
@@ -419,7 +443,7 @@ export default function ViewerPage() {
             </p>
           </div>
           <div role="group" aria-label={strings.viewer.content}>
-            {blocks.length === 0 && (
+            {blocks.length === 0 && files.length === 0 && (
               <p className="text-sm text-stone-600 dark:text-stone-300">{strings.viewer.empty}</p>
             )}
             {blocks.map((block, index) => (
@@ -438,6 +462,14 @@ export default function ViewerPage() {
                 )}
               </section>
             ))}
+            {openKey && linkTag && (
+              <SharedFiles
+                items={files}
+                vaultKey={openKey.key}
+                vaultId={openKey.vaultId}
+                tag={linkTag}
+              />
+            )}
           </div>
         </main>
       </>

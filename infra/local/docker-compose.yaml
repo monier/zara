@@ -23,6 +23,22 @@ services:
       timeout: 3s
       retries: 20
 
+  # Gives the chunk volume to the API's non-root user (distroless `nonroot`, uid 65532) before any
+  # API instance starts: a fresh named volume is root-owned on some engines. It then idles instead
+  # of exiting, because the e2e run stops the whole stack when any container exits
+  # (--abort-on-container-exit); it is healthy once the volume belongs to that user (marker file).
+  blobs-init:
+    image: docker.io/library/busybox:1.37.0
+    command: ["sh", "-c", "chown 65532:65532 /data/blobs && chmod 0700 /data/blobs && touch /tmp/owned && exec sleep 2147483647"]
+    stop_signal: SIGKILL
+    volumes:
+      - blobs:/data/blobs
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/owned"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
   # The Go API, serving the built web app (Option B: apps/web is staged into apps/api/web-dist).
   api:
     build:
@@ -37,6 +53,10 @@ services:
       TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
       PORT: "8080"
       WEB_DIR: /app/web
+      # File chunk ciphertext: a volume every instance of the API mounts (plan section 3.4).
+      BLOB_DIR: /data/blobs
+    volumes:
+      - blobs:/data/blobs
     ports:
       - "${API_HOST_PORT}:8080"
     healthcheck:
@@ -46,6 +66,8 @@ services:
       retries: 40
     depends_on:
       postgres:
+        condition: service_healthy
+      blobs-init:
         condition: service_healthy
 
   # Database UI with auto-login (ai-assist tool snapshot `adminer`) — a dev tool, excluded from the
@@ -83,6 +105,8 @@ services:
 
 volumes:
   postgres-data:
+  # File chunks (BLOB_DIR), shared by every API instance.
+  blobs:
 
 # Do NOT pin the default network's `name:`. Compose scopes the default network per project
 # (`<project>_default`), which keeps the dev stack (project `zara`) and the ephemeral e2e

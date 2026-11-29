@@ -1,7 +1,7 @@
 // Owner routes of the API (plan section 5). Every byte value is base64url ciphertext, a wrapped key
 // or a public salt — never a name, a vault ID, a password or content in clear.
 
-import { apiRequest } from "./client";
+import { apiGetBytes, apiPutBytes, apiRequest } from "./client";
 
 export interface VaultSummary {
   id: string;
@@ -30,6 +30,9 @@ export interface VaultItem {
   encPayload: string;
   state: "ready" | "uploading";
   bytes: number;
+  /** File items: chunk count and chunks the server holds. */
+  chunkCount?: number;
+  chunksReceived?: number;
 }
 
 export interface VaultDetail extends VaultSummary {
@@ -40,6 +43,8 @@ export interface VaultDetail extends VaultSummary {
   viewers: number;
   bytes: number;
   items: VaultItem[];
+  /** limits.fileBytes, for the drop area's hint and the check before an upload starts. */
+  fileBytesLimit?: number;
 }
 
 /** What creating a vault sends: the share material of plan section 3.2, all computed here. */
@@ -116,3 +121,60 @@ export const ackVault = (id: string, kind: "attempts" | "autoRotation") =>
 
 /** The owner stream of a vault (server-sent events, plan section 7). */
 export const vaultEventsUrl = (id: string) => `/api/v1/vaults/${id}/events`;
+
+/** Which chunks of a file the server holds (resume). */
+export interface UploadState {
+  itemId: string;
+  state: "ready" | "uploading";
+  chunkCount: number;
+  received: number[];
+}
+
+/** A file item: its sealed manifest and the two numbers the server checks before any chunk. */
+export const createFileItem = (
+  vaultId: string,
+  body: { id: string; encPayload: string; size: number; chunkCount: number },
+) =>
+  apiRequest<{ item: VaultItem; seq: number }>(
+    "POST",
+    `/vaults/${vaultId}/items`,
+    { ...body, type: "file" },
+    session,
+  );
+
+export const putChunk = (
+  vaultId: string,
+  itemId: string,
+  index: number,
+  ciphertext: Uint8Array<ArrayBuffer>,
+  signal?: AbortSignal,
+) =>
+  apiPutBytes<{ upload: UploadState }>(
+    `/vaults/${vaultId}/items/${itemId}/chunks/${index}`,
+    ciphertext,
+    { ...session, signal },
+  );
+
+export const getUpload = (vaultId: string, itemId: string) =>
+  apiRequest<{ upload: UploadState }>(
+    "GET",
+    `/vaults/${vaultId}/items/${itemId}/upload`,
+    undefined,
+    session,
+  );
+
+export const completeFile = (vaultId: string, itemId: string) =>
+  apiRequest<{ item: VaultItem; seq: number }>(
+    "POST",
+    `/vaults/${vaultId}/items/${itemId}/complete`,
+    undefined,
+    session,
+  );
+
+/** The owner downloads a chunk of a complete file. */
+export const getOwnerChunk = (
+  vaultId: string,
+  itemId: string,
+  index: number,
+  signal?: AbortSignal,
+) => apiGetBytes(`/vaults/${vaultId}/items/${itemId}/chunks/${index}`, { ...session, signal });

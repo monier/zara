@@ -2,6 +2,8 @@ package controllers
 
 import (
 	"context"
+	"io"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -242,4 +244,54 @@ func (f *fakeShares) TouchStream(context.Context, pgtype.UUID) error { return ni
 
 func (f *fakeShares) CloseStream(context.Context, services.ViewerSession, pgtype.UUID) error {
 	return nil
+}
+
+// fakeFiles is a FileService with fixed answers; calls count on the vault fake ("nothing reached
+// the service" covers both).
+type fakeFiles struct {
+	vaults  *fakeVaults
+	created services.CreateFileInputs
+	stored  []byte
+}
+
+func (f *fakeFiles) CreateFile(_ context.Context, in services.CreateFileInputs) (services.ItemChange, error) {
+	f.vaults.calls++
+	f.created = in
+	return services.ItemChange{Item: services.VaultItem{ID: "i1", Type: "file", Rev: 1, State: "uploading", ChunkCount: int32(in.ChunkCount)}, Seq: 2}, f.vaults.err
+}
+
+func (f *fakeFiles) PrepareChunk(_ context.Context, owner, vaultID, itemID pgtype.UUID, index int) (services.ChunkSlot, error) {
+	f.vaults.calls++
+	return services.ChunkSlot{Owner: owner, VaultID: vaultID, ItemID: itemID, Index: index, Size: 26}, f.vaults.err
+}
+
+func (f *fakeFiles) StoreChunk(_ context.Context, slot services.ChunkSlot, body io.Reader) (services.UploadState, error) {
+	b, err := io.ReadAll(body)
+	if err != nil || int64(len(b)) != slot.Size {
+		return services.UploadState{}, services.ErrChunkSize
+	}
+	f.stored = b
+	return services.UploadState{ItemID: "i1", State: "uploading", ChunkCount: 1, Received: []int32{0}}, nil
+}
+
+func (f *fakeFiles) Upload(context.Context, pgtype.UUID, pgtype.UUID, pgtype.UUID) (services.UploadState, error) {
+	f.vaults.calls++
+	return services.UploadState{ItemID: "i1", State: "uploading", ChunkCount: 1}, f.vaults.err
+}
+
+func (f *fakeFiles) Complete(context.Context, pgtype.UUID, pgtype.UUID, pgtype.UUID) (services.ItemChange, error) {
+	f.vaults.calls++
+	return services.ItemChange{Item: services.VaultItem{ID: "i1", Type: "file", Rev: 1, State: "ready"}, Seq: 3}, f.vaults.err
+}
+
+func (f *fakeFiles) OpenOwnerChunk(context.Context, pgtype.UUID, pgtype.UUID, pgtype.UUID, int) (io.ReadCloser, int64, error) {
+	f.vaults.calls++
+	if f.vaults.err != nil {
+		return nil, 0, f.vaults.err
+	}
+	return io.NopCloser(strings.NewReader("ciphertext")), 10, nil
+}
+
+func (f *fakeFiles) OpenViewerChunk(context.Context, services.ViewerSession, pgtype.UUID, int) (io.ReadCloser, int64, error) {
+	return io.NopCloser(strings.NewReader("ciphertext")), 10, nil
 }

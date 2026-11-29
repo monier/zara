@@ -12,6 +12,8 @@ export class ViewerPage {
   readonly name: Locator;
   readonly live: Locator;
   readonly blocks: Locator;
+  readonly files: Locator;
+  readonly filesMessage: Locator;
 
   constructor(private readonly page: Page) {
     this.gateHeading = page.getByRole("heading", { name: "Open a vault" });
@@ -24,6 +26,18 @@ export class ViewerPage {
     this.name = page.getByTestId("viewer-name");
     this.live = page.getByTestId("viewer-live");
     this.blocks = page.getByTestId("viewer-block");
+    this.files = page.getByRole("region", { name: "Files" });
+    this.filesMessage = this.files.getByTestId("files-message");
+  }
+
+  /** The row of file `name`. */
+  fileRow(name: string): Locator {
+    return this.files.getByTestId("file-row").filter({ hasText: name });
+  }
+
+  /** The Download button of file `name`. */
+  download(name: string): Locator {
+    return this.page.getByRole("button", { name: `Download ${name}` });
   }
 
   /** Opens a share link and waits for the gate (or the open vault when a key is kept). */

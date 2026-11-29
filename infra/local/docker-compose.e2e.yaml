@@ -31,9 +31,13 @@ services:
       # An instance on its own empty schema, for the "first account" race.
       E2E_RACE_URL: http://api-race:8080
       E2E_RACE_SCHEMA: ${DB_SCHEMA}_race
+      # The chunk volume the API instances share, for assertions on what is stored (no plaintext,
+      # chunks deleted) and for the tampering scenarios. Never used by the product itself.
+      E2E_BLOB_DIR: /blobs
     volumes:
       # The host target is mounted onto the container's artifacts dir: LOCAL_FOLDER delivery is the mount.
       - ${E2E_ARTIFACTS_HOST_DIR:-../../e2e/artifacts}:/app/artifacts
+      - blobs:/blobs
     depends_on:
       api:
         condition: service_healthy
@@ -80,6 +84,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      blobs-init:
+        condition: service_healthy
 
   # Same image, its own schema: an empty instance (see E2E_RACE_URL above).
   api-race:
@@ -97,6 +103,8 @@ services:
       ZARA_E2E_TEST_CLOCK: enabled
     depends_on:
       postgres:
+        condition: service_healthy
+      blobs-init:
         condition: service_healthy
 
 # Dev tools (adminer, allure) carry the `tools` profile, which the e2e run never enables.

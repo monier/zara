@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"zara/api/internal/controllers"
+	"zara/api/internal/framework/blobs"
 	"zara/api/internal/framework/config"
 	"zara/api/internal/framework/database"
 	"zara/api/internal/framework/httpx"
@@ -97,6 +98,15 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, migrator 
 	// The one typed settings accessor; it also answers automatic approval (registration.autoApprove).
 	settings := services.NewSettingsService(pool)
 	policy := settings
+	// File chunks: a volume shared by every instance (BLOB_DIR). An instance that cannot write
+	// there refuses to start rather than take uploads it cannot keep.
+	blobStore, err := blobs.NewDiskStore(cfg.BlobDir)
+	if err != nil {
+		logger.Error("refusing to start", slog.String("error", err.Error()))
+		return 1
+	}
+	files := services.NewFileService(pool, settings, blobStore, logger)
+
 	validator := validation.New()
 	sessions := services.NewSessionService(pool, hasher)
 	accounts := services.NewAccountService(pool, sessions, services.NewPostgresRateLimiter(pool), policy, hasher, logger)
@@ -120,10 +130,10 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, migrator 
 		Auth:          controllers.NewAuthMiddleware(sessions, logger),
 		Config:        controllers.NewConfigController(services.NewInstanceService(pool, policy), logger),
 		Account:       controllers.NewAuthController(accounts, validator, addresses, logger),
-		AdminUsers:    controllers.NewAdminUsersController(services.NewUserAdminService(pool, logger), validator, logger),
+		AdminUsers:    controllers.NewAdminUsersController(services.NewUserAdminService(pool, logger).WithBlobs(blobStore), validator, logger),
 		AdminSettings: controllers.NewAdminSettingsController(settings, validator, logger),
-		Vaults:        controllers.NewVaultsController(services.NewVaultService(pool, settings, logger), settings, hub, validator, logger),
-		Share:         controllers.NewShareController(shares, hub, hasher, addresses, validator, logger),
+		Vaults:        controllers.NewVaultsController(services.NewVaultService(pool, settings, logger).WithBlobs(blobStore), settings, hub, validator, logger).WithFiles(files),
+		Share:         controllers.NewShareController(shares, hub, hasher, addresses, validator, logger).WithFiles(files),
 		WebApp:        httpx.WebApp(cfg.WebDir),
 	})
 

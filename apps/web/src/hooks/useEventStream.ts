@@ -6,6 +6,8 @@ export interface StreamEvent {
   vaultId: string;
   seq: number;
   itemId?: string;
+  /** file.progress: chunks the server holds of an unfinished file (seq does not move). */
+  progress?: { received: number; chunkCount: number };
   /** Owner-only events: the vault's share counters. */
   share?: {
     viewers: number;

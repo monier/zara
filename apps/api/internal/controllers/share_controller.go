@@ -34,6 +34,7 @@ const (
 // read-only. Nothing it receives or logs holds a vault ID or a password.
 type ShareController struct {
 	shares    services.ShareService
+	files     services.FileService
 	events    VaultEvents
 	hasher    *security.KeyedHasher
 	addresses *httpx.ClientAddressResolver

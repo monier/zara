@@ -62,6 +62,7 @@ func NewRouter(deps RouterDeps) http.Handler {
 				share.With(httpx.RequireCSRFHeader).Post("/unlock", deps.Share.Unlock)
 				share.Get("/", deps.Share.Read)
 				share.Get("/items/{itemId}", deps.Share.ReadItem)
+				share.Get("/items/{itemId}/chunks/{n}", deps.Share.Chunk)
 				share.Get("/events", deps.Share.Events)
 			})
 
@@ -88,6 +89,8 @@ func NewRouter(deps RouterDeps) http.Handler {
 					vaults.With(read).Get("/{id}", deps.Vaults.Get)
 					vaults.With(read).Get("/{id}/events", deps.Vaults.Events)
 					vaults.With(read).Get("/{id}/items/{itemId}", deps.Vaults.GetItem)
+					vaults.With(read).Get("/{id}/items/{itemId}/upload", deps.Vaults.Upload)
+					vaults.With(read).Get("/{id}/items/{itemId}/chunks/{n}", deps.Vaults.GetChunk)
 					vaults.Group(func(writes chi.Router) {
 						writes.Use(write, httpx.RequireCSRFHeader)
 						writes.Post("/", deps.Vaults.Create)
@@ -99,6 +102,8 @@ func NewRouter(deps RouterDeps) http.Handler {
 						writes.Put("/{id}/items/order", deps.Vaults.ReorderItems)
 						writes.Put("/{id}/items/{itemId}", deps.Vaults.UpdateItem)
 						writes.Delete("/{id}/items/{itemId}", deps.Vaults.DeleteItem)
+						writes.Put("/{id}/items/{itemId}/chunks/{n}", deps.Vaults.PutChunk)
+						writes.Post("/{id}/items/{itemId}/complete", deps.Vaults.Complete)
 					})
 				})
 

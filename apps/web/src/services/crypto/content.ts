@@ -65,6 +65,11 @@ export interface FileManifest {
   chunkSize: number;
   chunkCount: number;
   FK: string;
+  /**
+   * The file's last-modified time (ms), optional: with name and size it lets the owner's browser
+   * recognise an unfinished upload when the same file is dropped again (resume).
+   */
+  modified?: number;
 }
 
 /** Number of chunks for a size; an empty file still has one (empty, last) chunk. */
@@ -80,7 +85,7 @@ export interface NewFileManifest {
 
 /** A manifest with a fresh random file key `FK`. */
 export async function createFileManifest(
-  file: { name: string; type: string; size: number },
+  file: { name: string; type: string; size: number; lastModified?: number },
   chunkSize: number = DEFAULT_CHUNK_SIZE,
 ): Promise<NewFileManifest> {
   if (!Number.isSafeInteger(file.size) || file.size < 0) throw new RangeError("Invalid file size");
@@ -94,6 +99,7 @@ export async function createFileManifest(
       chunkSize,
       chunkCount: chunkCountFor(file.size, chunkSize),
       FK: toBase64Url(raw),
+      ...(file.lastModified === undefined ? {} : { modified: file.lastModified }),
     };
     return { manifest, fileKey: await importAesKey(raw, false, DATA_KEY_USAGES) };
   } finally {
@@ -112,6 +118,7 @@ function isManifest(value: unknown): value is FileManifest {
     Number.isSafeInteger(m.chunkSize) &&
     Number.isSafeInteger(m.chunkCount) &&
     (m.size as number) >= 0 &&
+    (m.modified === undefined || Number.isSafeInteger(m.modified)) &&
     (m.chunkSize as number) >= 1 &&
     m.chunkCount === chunkCountFor(m.size as number, m.chunkSize as number)
   );

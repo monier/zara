@@ -118,5 +118,32 @@ graph TD
   last SuperAdmin) run last and alone, in the Playwright project `instance-wide`.
 - The e2e stack alone sets `ZARA_E2E_TEST_CLOCK=enabled`, so scenarios can move the
   share-password clock forward through the database instead of waiting 30 s or 24 h.
-- Planned (later drafts): file chunks on a
-  shared blob volume (`BLOB_DIR`); River periodic retention jobs; an `oidc-simulator` app (port 5601) for single sign-on in development and e2e.
+- Files (plan section 3.4): a file item's manifest (name, type, size, 4 MiB chunk layout,
+  modification time, file key `FK`) is sealed under the vault key; the server sees only the
+  declared size and chunk count, which it checks against `limits.fileBytes`, `limits.itemsPerVault`
+  and `limits.vaultBytes` (counting what unfinished uploads still reserve) before any byte
+  (`POST …/items` type `file`). The browser seals each chunk in a Web Worker
+  (`AES-GCM(FK, chunk)`, nonce = index, AAD = item id ‖ index ‖ isLast) and sends raw ciphertext,
+  three in flight, with retries and backoff (`PUT …/items/{itemId}/chunks/{n}`). The API checks the
+  owner, the state, the index, the exact length and the vault quota first, then streams the body to
+  a staging file on the shared volume `BLOB_DIR` (`BLOB_DIR/<vault>/<item>/<n>`, atomic rename) and
+  records it under the vault row lock in the item's received-chunk bitmap; it announces
+  `file.progress` (counters, seq not bumped). `GET …/upload` lists received chunks so a reload, a
+  browser restart or another instance resumes with the missing ones only (the same file dropped
+  again: name, size and modification time match an unfinished manifest, and the browser proves it is
+  the same file by re-sealing the first, the last and random received chunks with the stored file
+  key and comparing them byte for byte with the stored ciphertext — otherwise it deletes that
+  upload and starts afresh with a new key, so no chunk nonce ever seals other plaintext). `POST …/complete` checks
+  every chunk on disk and the limits again, marks the file `ready`, bumps seq. Downloads (`GET
+  /vaults/{id}/items/{itemId}/chunks/{n}` for the owner, `GET /share/{tag}/items/{itemId}/chunks/{n}`
+  for a viewer session, complete files of its own vault only) stream from the volume; the browser
+  verifies each chunk as it decrypts and writes through the File System Access API, else a
+  temporary file in the origin-private file system, else memory below 256 MiB, else says it
+  cannot; a failure or cancel leaves nothing behind. Deleting a file item, a vault, or an account
+  (deleted or reset) removes the chunks after the commit. Chunk bodies are at most 4 MiB + 16 bytes:
+  a reverse proxy in front must allow that body size. In Compose, the `blobs` volume is shared by
+  every API instance; the idle `blobs-init` (busybox) service gives it to the API's non-root user
+  first.
+- Planned (later drafts): River periodic retention jobs (they will also remove uploads unfinished
+  for 24 h and chunk directories without a vault); an `oidc-simulator` app (port 5601) for single
+  sign-on in development and e2e.

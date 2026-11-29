@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -29,6 +30,7 @@ type VaultsController struct {
 	vaults    services.VaultService
 	settings  services.SettingsService
 	events    VaultEvents
+	files     services.FileService
 	validator *validation.Validator
 	logger    *slog.Logger
 }
@@ -86,7 +88,11 @@ func (c *VaultsController) Get(w http.ResponseWriter, r *http.Request) {
 		c.fail(w, r, err)
 		return
 	}
-	httpx.Success(w, http.StatusOK, VaultResponse{Vault: toVaultDetailPayload(out)})
+	payload := toVaultDetailPayload(out)
+	if settings, err := c.settings.Settings(r.Context()); err == nil {
+		payload.FileBytesLimit = min(settings.FileBytes, services.HardMaxFileBytes)
+	}
+	httpx.Success(w, http.StatusOK, VaultResponse{Vault: payload})
 }
 
 // Update answers PUT /api/v1/vaults/{id}: name and expiry together.
@@ -160,6 +166,10 @@ func (c *VaultsController) CreateItem(w http.ResponseWriter, r *http.Request) {
 	}
 	var itemID pgtype.UUID
 	_ = itemID.Scan(req.ID) // validated as a UUID
+	if req.Type == services.ItemTypeFile {
+		c.createFileItem(w, r, principal.UserID, id, itemID, req, payload)
+		return
+	}
 	out, err := c.vaults.CreateItem(r.Context(), services.CreateItemInputs{
 		Owner: principal.UserID, VaultID: id, ItemID: itemID, EncPayload: payload,
 	})
@@ -303,6 +313,9 @@ func (c *VaultsController) decodeItem(w http.ResponseWriter, r *http.Request, ds
 
 // fail maps each typed service error to its envelope; anything else is an unexpected fault.
 func (c *VaultsController) fail(w http.ResponseWriter, r *http.Request, err error) {
+	if fileFailure(w, err) {
+		return
+	}
 	var limit *services.LimitError
 	switch {
 	case errors.As(err, &limit):
@@ -310,6 +323,9 @@ func (c *VaultsController) fail(w http.ResponseWriter, r *http.Request, err erro
 		httpx.FailureWithData(w, http.StatusUnprocessableEntity, code, message, LimitData{Limit: limit.Limit})
 	case errors.Is(err, services.ErrNotFound):
 		httpx.Failure(w, http.StatusNotFound, httpx.CodeNotFound, "No such vault.")
+	case errors.Is(err, context.Canceled):
+		// the client went away (a cancelled upload or download): nothing to answer
+		c.logger.DebugContext(r.Context(), "vault request cancelled by the client")
 	case errors.Is(err, services.ErrTagTaken):
 		httpx.Failure(w, http.StatusConflict, CodeTagTaken, "Another vault has this link. Draw another one.")
 	case errors.Is(err, services.ErrItemExists):
@@ -334,6 +350,8 @@ func limitFailure(limit *services.LimitError) (string, string) {
 		return CodeTextTooLarge, fmt.Sprintf("A text block can hold at most %s.", formatBytes(limit.Limit))
 	case services.LimitItemsPerVault:
 		return CodeTooManyItems, fmt.Sprintf("A vault can hold at most %d items.", limit.Limit)
+	case services.LimitFileBytes:
+		return CodeFileTooLarge, fileLimitMessage(limit.Limit)
 	case services.LimitVaultBytes:
 		return CodeVaultTooLarge, fmt.Sprintf("A vault can hold at most %s in total.", formatBytes(limit.Limit))
 	default:

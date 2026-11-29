@@ -55,6 +55,12 @@ No `Server` header and no header naming or describing the product.
   is stored, `Path=/api/v1/share/<tag>`, until the vault's ceiling); both `HttpOnly`, `Secure`,
   `SameSite=Lax`. Every rotation deletes the vault's viewer sessions. The e2e-only clock seam
   (`ZARA_E2E_TEST_CLOCK=enabled`) exists only in the e2e Compose file.
+- Files: the server sees a file's declared size and chunk count only (name, type and file key are
+  in the manifest sealed under the vault key) and stores opaque chunk ciphertext on the `BLOB_DIR`
+  volume (files 0600, directories 0700, canonical UUID paths only). Chunk downloads are served only
+  for complete files: to the owner, or to a viewer session of that vault. Decrypted files are saved
+  as `application/octet-stream` downloads, never opened in the app's origin. The request log never
+  records chunk bodies.
 - Sessions: random token in the `zara_session` cookie (`HttpOnly`, `Secure`, `SameSite=Lax`,
   `Path=/api`, 7 days sliding); only its keyed hash is stored. Every write needs `X-Zara-Csrf: 1`.
 - Accounts: the server stores Argon2id of the auth key, never the password; wrong password, unknown

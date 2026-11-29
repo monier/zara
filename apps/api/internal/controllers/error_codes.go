@@ -68,3 +68,19 @@ const (
 	// CodeViewerRequired: unlock without a viewer identifier (call hello first).
 	CodeViewerRequired = "VIEWER_REQUIRED"
 )
+
+// File error codes (plan sections 3.4 and 9.1).
+const (
+	// CodeFileTooLarge: a file over limits.fileBytes (limit in bytes), refused before any chunk.
+	CodeFileTooLarge = "FILE_TOO_LARGE"
+	// CodeFileLayout: the declared chunk count does not match the declared size.
+	CodeFileLayout = "FILE_LAYOUT"
+	// CodeChunkSize: a chunk whose length is not the one its index requires.
+	CodeChunkSize = "CHUNK_SIZE"
+	// CodeUploadIncomplete: complete while chunks are missing.
+	CodeUploadIncomplete = "UPLOAD_INCOMPLETE"
+	// CodeUploadFinished: a chunk for a file that is complete already.
+	CodeUploadFinished = "UPLOAD_FINISHED"
+	// CodeFileNotReady: a chunk download of a file still uploading.
+	CodeFileNotReady = "FILE_NOT_READY"
+)

@@ -31,6 +31,7 @@ Read once in `internal/framework/config`. Secrets go through `SecretProvider`
 | `LOG_LEVEL` | no (`info`) | `verbose`, `debug`, `info`, `warning`, `error` |
 | `TRUSTED_PROXY_HEADER` | no (empty) | Header carrying the client address set by a reverse proxy (e.g. `X-Forwarded-For`); empty = the connection peer is the client |
 | `TRUSTED_PROXY_CIDRS` | with the header | Comma-separated networks of the proxies allowed to set it; the header of any other peer is ignored |
+| `BLOB_DIR` | no (`/data/blobs`) | Folder of file chunk ciphertext: a volume shared by every instance. Created if absent; the API refuses to start when it is not writable |
 | `ZARA_E2E_TEST_CLOCK` | no (empty) | `enabled` only in `infra/local/docker-compose.e2e.yaml`: the share-password clock adds the `settings` row `test.clockOffsetSeconds`. Any other value refuses to start; the image and the dev stack never set it |
 
 ## Database
@@ -89,8 +90,8 @@ Read once in `internal/framework/config`. Secrets go through `SecretProvider`
 - Expiry: `max_expires_at` = creation + `vault.maxLifetimeHours` (≤ `HardMaxLifetimeHours`), fixed
   at creation; `PUT /vaults/{id}` accepts any future time up to it (database clock).
 - Deleting an account or resetting its password deletes its vaults in the same transaction
-  (`deleteVaultsOfOwner`, which also announces `vault.gone`). File chunks (later) must be removed
-  at the same points.
+  (`deleteVaultsOfOwner`, which also announces `vault.gone` and returns the vault ids); their chunks
+  are removed after the commit (`removeBlobs`), as for `Delete` and `DeleteItem`.
 - Live fan-out: `services.EventHub` holds one hijacked pool connection that `LISTEN`s on
   `"<DB_SCHEMA>.vault_events"` and hands notifications to this instance's subscriptions; on a lost
   connection or a slow reader it signals a resync instead of guessing. It is started in
@@ -100,6 +101,29 @@ Read once in `internal/framework/config`. Secrets go through `SecretProvider`
   `StreamCheckInterval` (20 s). The only per-process state is the set of open streams.
 - Item bodies may carry up to `MaxItemBody` (16 MiB of ciphertext, base64url); every other body
   keeps the 16 KiB cap of `httpx.DecodeJSON`.
+
+## Files
+
+- Chunk ciphertext lives behind `blobs.Store` (`internal/framework/blobs`): `DiskStore` under
+  `BLOB_DIR` (default `/data/blobs`, a Compose volume every instance mounts; the API refuses to
+  start when it cannot write there). Layout `<vault id>/<item id>/<index>`; a chunk is staged in a
+  private file and becomes visible by an atomic rename. Ids are validated as canonical UUIDs.
+- `services.FileService` (`DefaultFileService`): the upload session is the `vault_items` row
+  (`state`, `chunk_count`, `chunks_received` bitmap, `file_size`, `declared_bytes`, `bytes`) —
+  nothing in process memory, so any instance takes any chunk. `CreateFile` checks
+  `limits.fileBytes` (≤ `HardMaxFileBytes`), `limits.itemsPerVault` and `limits.vaultBytes`
+  counting unfinished uploads' reservations, before any byte. `PrepareChunk` (no lock, before the
+  body) → `StoreChunk` (body streamed to disk with no lock held, then the vault lock: re-check the
+  quota, commit the file, set the bit, add the bytes, `file.progress` without bumping seq) →
+  `Complete` (every chunk present with its exact length, limits re-checked, `ready`, seq bumped).
+  A viewer downloads only `ready` files of its session's vault; the owner also reads recorded
+  chunks of an unfinished file (the browser re-seals and compares them before resuming).
+- Chunk routes take raw `application/octet-stream` bodies capped at the chunk's exact length
+  (`http.MaxBytesReader`), never `DecodeJSON`. A proxy in front must accept 4 MiB + 16 byte bodies.
+- Deleting a file item, a vault or an account removes chunks after the commit (`removeBlobs`, a
+  failure is logged). Draft 8's retention job must also remove uploads unfinished for 24 h
+  (`vault_items_uploading_idx`) through `VaultService.DeleteItem`-like code, and sweep
+  `blobs.Store.Vaults()` directories with no vault row.
 
 ## Sharing (viewer side)
 

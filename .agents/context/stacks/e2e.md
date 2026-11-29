@@ -39,6 +39,14 @@ The runner's `stacks/e2e.md` applies in full; this file adds the repository's sp
   `settings` row `test.clockOffsetSeconds` because the e2e Compose file sets
   `ZARA_E2E_TEST_CLOCK=enabled`). Scenarios that move the clock run in `instance-wide` and reset it
   to 0. `pages/ViewerPage.ts` is the viewer's page object.
+- **Files helper.** `helpers/files.ts`: the e2e runner mounts the API's chunk volume at
+  `E2E_BLOB_DIR` (`/blobs`) to assert what is stored and to alter or swap chunks on disk;
+  `FileApi` (API uploads of random ciphertext of the right lengths, chunk calls through Node's
+  `fetch` so 4 MiB bodies stay out of the API log), `dropFiles` (a deterministic file built in the
+  page, dropped again identically for resume), `FAKE_PICKER` / `WITHOUT_PICKER` init scripts (the
+  save picker writes to the origin-private file system, or is absent so the private-file fallback
+  and a real browser download run). Test files are small plus a few three-chunk files; the 2 GiB
+  path is proven by Go and unit tests, not in e2e.
 - **Database helper.** `helpers/db.ts` (`E2E_DATABASE_URL`): assertions on what the server stores
   (`columnsContaining`) and states no screen can set (`setAccountState`, used only for a forced
   password change that keeps the keys). Register through the UI (`pages/AuthPage.ts`) when the
@@ -49,7 +57,8 @@ The runner's `stacks/e2e.md` applies in full; this file adds the repository's sp
   `Single sign-on`, `Resilience`), in `tests/<slice>/`. Numbering is continuous across the slice's
   spec files (`Foundation`: 01–04 `@ui`, 05–08 `@api`; `Accounts`: 01–07 `@ui`, 08–10 `@api`;
   `Administration`: 01–08 `@ui`, 09–10 `@api`, 11–13 `instance-wide`; `Vaults`: 01–07 `@ui`,
-  08–14 `@api`, 15 `instance-wide`; `Sharing`: 01–13 `@ui`, 14–19 `@api`, 20–21 `instance-wide`). The artifact-storage contract sits under
+  08–14 `@api`, 15 `instance-wide`; `Sharing`: 01–13 `@ui`, 14–19 `@api`, 20–21 `instance-wide`;
+  `Files`: 01–07 and 14 `@ui`, 08–12 `@api`, 13 `instance-wide`). The artifact-storage contract sits under
   `Operations` › `Test artifacts`.
 - **Fixtures.** `fixtures/test.ts`: `snap` (step screenshot into the run folder), `api` / `newApi`
   (request contexts logging every call to `logs/api/`), `clientAddress`, `expectAccessible` (axe,

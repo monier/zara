@@ -1,7 +1,7 @@
 // Viewer routes of the API (plan section 5): no account, addressed by the tag. Only the tag and
 // the verifier are sent — never the vault ID or the password.
 
-import { apiRequest } from "./client";
+import { apiGetBytes, apiRequest } from "./client";
 import type { VaultItem } from "./vaults";
 
 /** A viewer's standing on a vault, from the server's counters (relative seconds for countdowns). */
@@ -48,3 +48,7 @@ export const readShareItem = (tag: string, itemId: string) =>
 
 /** The viewer stream (server-sent events, plan section 7). */
 export const shareEventsUrl = (tag: string) => `/api/v1${base(tag)}/events`;
+
+/** A chunk of a complete file of the vault this viewer opened. */
+export const getShareChunk = (tag: string, itemId: string, index: number, signal?: AbortSignal) =>
+  apiGetBytes(`${base(tag)}/items/${itemId}/chunks/${index}`, { signal });

@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"zara/api/internal/db"
+	"zara/api/internal/framework/blobs"
 )
 
 // ItemTypeText is a rich-text item; file items arrive with the file work.
@@ -24,12 +25,20 @@ const ItemTypeText = "text"
 type DefaultVaultService struct {
 	pool     *pgxpool.Pool
 	settings SettingsService
-	logger   *slog.Logger
+	// blobs holds file chunks; deleting a file item or a vault removes them after the commit.
+	blobs  blobs.Store
+	logger *slog.Logger
 }
 
 // NewVaultService returns the vault service.
 func NewVaultService(pool *pgxpool.Pool, settings SettingsService, logger *slog.Logger) *DefaultVaultService {
 	return &DefaultVaultService{pool: pool, settings: settings, logger: logger}
+}
+
+// WithBlobs sets the chunk store whose chunks deletions remove (nil in text-only tests).
+func (s *DefaultVaultService) WithBlobs(store blobs.Store) *DefaultVaultService {
+	s.blobs = store
+	return s
 }
 
 // List implements VaultService.
@@ -153,6 +162,7 @@ func (s *DefaultVaultService) Delete(ctx context.Context, owner, id pgtype.UUID)
 		return notifyVault(ctx, q, row.ID, row.Seq+1, EventVaultGone, pgtype.UUID{})
 	})
 	if err == nil {
+		removeBlobs(ctx, s.blobs, s.logger, []pgtype.UUID{id}, pgtype.UUID{}, pgtype.UUID{})
 		s.logger.InfoContext(ctx, "vault deleted", slog.String("vaultId", uuidString(id)), slog.String("owner", uuidString(owner)))
 	}
 	return err
@@ -295,6 +305,9 @@ func (s *DefaultVaultService) DeleteItem(ctx context.Context, owner, vaultID, it
 		seq = bumped.Seq
 		return notifyVault(ctx, q, vaultID, seq, EventItemDeleted, itemID)
 	})
+	if err == nil {
+		removeBlobs(ctx, s.blobs, s.logger, nil, vaultID, itemID)
+	}
 	return seq, err
 }
 
@@ -340,19 +353,22 @@ func (s *DefaultVaultService) StreamState(ctx context.Context, principal Princip
 }
 
 // deleteVaultsOfOwner removes every vault of an account inside the caller's transaction and tells
-// their open streams (account deleted, or its account key replaced by a reset — plan A-4). Rows
-// only: file chunks, once they exist, are removed by the caller as well.
-func deleteVaultsOfOwner(ctx context.Context, q *db.Queries, owner pgtype.UUID) (int, error) {
+// their open streams (account deleted, or its account key replaced by a reset — plan A-4). It
+// returns the vault ids: the caller removes their chunks (removeBlobs) once the transaction has
+// committed.
+func deleteVaultsOfOwner(ctx context.Context, q *db.Queries, owner pgtype.UUID) ([]pgtype.UUID, error) {
 	rows, err := q.DeleteVaultsOfOwner(ctx, owner)
 	if err != nil {
-		return 0, fmt.Errorf("delete vaults: %w", err)
+		return nil, fmt.Errorf("delete vaults: %w", err)
 	}
+	ids := make([]pgtype.UUID, 0, len(rows))
 	for _, row := range rows {
 		if err := notifyVault(ctx, q, row.ID, row.Seq+1, EventVaultGone, pgtype.UUID{}); err != nil {
-			return 0, err
+			return nil, err
 		}
+		ids = append(ids, row.ID)
 	}
-	return len(rows), nil
+	return ids, nil
 }
 
 func lockVault(ctx context.Context, q *db.Queries, owner, id pgtype.UUID) (db.LockOwnerVaultRow, error) {
@@ -419,5 +435,6 @@ func toItem(item db.VaultItem) VaultItem {
 	return VaultItem{
 		ID: uuidString(item.ID), Type: item.Type, Position: item.Position, Rev: item.Rev,
 		EncPayload: item.EncPayload, State: item.State, Bytes: item.Bytes,
+		ChunkCount: item.ChunkCount.Int32, ChunksReceived: int32(countBits(item.ChunksReceived)),
 	}
 }

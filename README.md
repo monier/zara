@@ -14,8 +14,11 @@ download. Everything is encrypted in the browser — the server stores and relay
 > owner's tabs and devices through server-sent events fanned out by PostgreSQL `LISTEN/NOTIFY`;
 > sharing — a viewer with no account opens `/v#xxxx-xxxx` (or types the ID), enters the password
 > and reads the vault live; failed attempts are limited per viewer (3 per 24 h, 30 s apart), the
-> owner is warned above 10, the password rotates automatically after 20 and manually in one click.
-> Files, retention and single sign-on arrive in the next steps.
+> owner is warned above 10, the password rotates automatically after 20 and manually in one click;
+> files up to 2 GiB — encrypted in the browser in 4 MiB chunks, uploaded three at a time and
+> resumable after a reload, a browser restart or an API restart, visible to the viewer live and
+> downloadable as soon as they are complete, every chunk verified on the way down.
+> Retention and single sign-on arrive in the next steps.
 
 ---
 

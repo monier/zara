@@ -82,3 +82,71 @@ export async function apiRequest<T>(
     envelope?.data ?? null,
   );
 }
+
+async function failure(response: Response, options: RequestOptions): Promise<ApiError> {
+  let envelope: Envelope<unknown> | null;
+  try {
+    envelope = (await response.json()) as Envelope<unknown>;
+  } catch {
+    envelope = null;
+  }
+  if (response.status === 401 && options.session) onSessionEnded?.();
+  return new ApiError(
+    response.status,
+    envelope?.code ?? "INTERNAL_SERVER_ERROR",
+    envelope?.message ?? "Unexpected answer.",
+    envelope?.data ?? null,
+  );
+}
+
+/**
+ * Sends raw bytes (a file chunk's ciphertext, plan section 3.4) with PUT and returns the
+ * envelope's `data`. The body is never JSON-encoded.
+ */
+export async function apiPutBytes<T>(
+  path: string,
+  body: Uint8Array<ArrayBuffer>,
+  options: RequestOptions & { signal?: AbortSignal } = {},
+): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/v1${path}`, {
+      method: "PUT",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/octet-stream",
+        [CSRF_HEADER]: "1",
+      },
+      credentials: "same-origin",
+      body,
+      signal: options.signal,
+    });
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    throw new ApiError(0, "NETWORK_ERROR", "The service could not be reached.");
+  }
+  if (!response.ok) throw await failure(response, options);
+  const envelope = (await response.json()) as Envelope<T>;
+  return envelope.data;
+}
+
+/** Reads raw bytes (a file chunk's ciphertext) with GET. */
+export async function apiGetBytes(
+  path: string,
+  options: RequestOptions & { signal?: AbortSignal } = {},
+): Promise<Uint8Array<ArrayBuffer>> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/v1${path}`, {
+      method: "GET",
+      headers: { Accept: "application/octet-stream" },
+      credentials: "same-origin",
+      signal: options.signal,
+    });
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    throw new ApiError(0, "NETWORK_ERROR", "The service could not be reached.");
+  }
+  if (!response.ok) throw await failure(response, options);
+  return new Uint8Array(await response.arrayBuffer());
+}

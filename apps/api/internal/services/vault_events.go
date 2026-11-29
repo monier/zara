@@ -26,7 +26,17 @@ const (
 	// EventShareRotated: a new password generation; viewer sessions of the old one are revoked.
 	// It bumps seq like any change.
 	EventShareRotated = "share.rotated"
+	// EventFileProgress: a chunk of an unfinished file arrived. It carries the vault's current seq
+	// without bumping it (clients never reload for it) and the upload's counters; the item itself
+	// changes (item.upserted, seq bumped) when it starts and when it completes.
+	EventFileProgress = "file.progress"
 )
+
+// FileProgress is how far an upload is: counters only.
+type FileProgress struct {
+	Received   int32 `json:"received"`
+	ChunkCount int32 `json:"chunkCount"`
+}
 
 // Owner-stream-only events (plan section 7). They carry the vault's current seq without bumping
 // it (nothing a viewer reads changed), and the owner stream adds the fresh share counters.
@@ -60,6 +70,8 @@ type VaultEvent struct {
 	ItemID  string `json:"itemId,omitempty"`
 	// Share is added by the owner stream to owner-only events; NOTIFY never carries it.
 	Share *ShareCounters `json:"share,omitempty"`
+	// Progress accompanies file.progress.
+	Progress *FileProgress `json:"progress,omitempty"`
 }
 
 // vaultEventChannel is the NOTIFY channel of a schema: instances on other schemas of the same
@@ -70,6 +82,18 @@ func vaultEventChannel(schema string) string { return schema + ".vault_events" }
 // instance when the transaction commits, and never if it rolls back.
 func notifyVault(ctx context.Context, q *db.Queries, vaultID pgtype.UUID, seq int64, kind string, itemID pgtype.UUID) error {
 	payload, err := json.Marshal(VaultEvent{VaultID: uuidString(vaultID), Seq: seq, Type: kind, ItemID: uuidString(itemID)})
+	if err != nil {
+		return fmt.Errorf("event payload: %w", err)
+	}
+	if err := q.NotifyVaultEvent(ctx, string(payload)); err != nil {
+		return fmt.Errorf("notify: %w", err)
+	}
+	return nil
+}
+
+// notifyFileProgress queues a file.progress event (current seq, not bumped).
+func notifyFileProgress(ctx context.Context, q *db.Queries, vaultID pgtype.UUID, seq int64, itemID pgtype.UUID, progress FileProgress) error {
+	payload, err := json.Marshal(VaultEvent{VaultID: uuidString(vaultID), Seq: seq, Type: EventFileProgress, ItemID: uuidString(itemID), Progress: &progress})
 	if err != nil {
 		return fmt.Errorf("event payload: %w", err)
 	}

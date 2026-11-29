@@ -32,6 +32,9 @@ type Config struct {
 	LogLevel slog.Level
 	// WebDir is the folder holding the built web app (index.html and assets/).
 	WebDir string
+	// BlobDir is the folder holding file chunk ciphertext (BLOB_DIR): a volume shared by every
+	// instance, so any instance can take or serve any chunk.
+	BlobDir string
 	// TrustedProxyHeader names the request header carrying the client address set by a trusted
 	// reverse proxy (e.g. X-Forwarded-For). Empty: the connection's peer address is the client.
 	TrustedProxyHeader string
@@ -118,6 +121,7 @@ func Load(ctx context.Context, lookup LookupFunc) (Config, error) {
 		DBSchema:           schema,
 		LogLevel:           level,
 		WebDir:             get("WEB_DIR", "/app/web"),
+		BlobDir:            get("BLOB_DIR", "/data/blobs"),
 		TrustedProxyHeader: proxyHeader,
 		TrustedProxies:     proxies,
 	}, nil

@@ -57,10 +57,16 @@ type UpdateVaultRequest struct {
 
 // CreateItemRequest is the body of POST /api/v1/vaults/{id}/items: a text item under the id the
 // browser chose (its ciphertext's AAD binds vault ID, item id and revision 1).
+//
+// A file item (type "file") carries its manifest sealed under the vault key, plus the plaintext
+// size and the chunk count (4 MiB chunks): the server checks them against limits.fileBytes,
+// limits.vaultBytes and limits.itemsPerVault before any chunk is sent.
 type CreateItemRequest struct {
 	ID         string `json:"id" validate:"required,uuid"`
-	Type       string `json:"type" validate:"required,oneof=text"`
+	Type       string `json:"type" validate:"required,oneof=text file"`
 	EncPayload string `json:"encPayload" validate:"required"`
+	Size       *int64 `json:"size,omitempty" validate:"omitempty,min=0"`
+	ChunkCount *int64 `json:"chunkCount,omitempty" validate:"omitempty,min=1"`
 }
 
 // UpdateItemRequest is the body of PUT /api/v1/vaults/{id}/items/{itemId}: ciphertext encrypted for
@@ -103,6 +109,9 @@ type VaultDetailPayload struct {
 	Viewers       int32         `json:"viewers"`
 	Bytes         int64         `json:"bytes"`
 	Items         []ItemPayload `json:"items"`
+	// FileBytesLimit is limits.fileBytes, sent with GET /vaults/{id} so the owner's browser can
+	// name it and refuse a larger file before the upload starts (the server checks it again).
+	FileBytesLimit int64 `json:"fileBytesLimit,omitempty"`
 }
 
 // ItemPayload is one item.
@@ -114,6 +123,9 @@ type ItemPayload struct {
 	EncPayload string `json:"encPayload"`
 	State      string `json:"state"`
 	Bytes      int64  `json:"bytes"`
+	// File items only: chunk count and chunks the server holds (upload progress).
+	ChunkCount     int32 `json:"chunkCount,omitempty"`
+	ChunksReceived int32 `json:"chunksReceived,omitempty"`
 }
 
 // VaultListResponse is the data of GET /api/v1/vaults.
@@ -179,5 +191,6 @@ func toItemPayload(item services.VaultItem) ItemPayload {
 	return ItemPayload{
 		ID: item.ID, Type: item.Type, Position: item.Position, Rev: item.Rev,
 		EncPayload: validation.EncodeBase64URL(item.EncPayload), State: item.State, Bytes: item.Bytes,
+		ChunkCount: item.ChunkCount, ChunksReceived: item.ChunksReceived,
 	}
 }

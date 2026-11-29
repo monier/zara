@@ -156,6 +156,9 @@ type VaultItem struct {
 	EncPayload []byte
 	State      string
 	Bytes      int64
+	// File items only: the chunk count and how many chunks the server holds (upload progress).
+	ChunkCount     int32
+	ChunksReceived int32
 }
 
 // ItemChange is an item after a change, with the vault's new seq.

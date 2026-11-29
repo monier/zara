@@ -51,6 +51,21 @@ changePassword}`); it revalidates the account with `GET /auth/me` on start, so p
   itself when `rotationPending` is set (on load or on `rotation.required`), the vault list does the
   same for every pending vault when the owner opens the app. Streams go through
   `hooks/useEventStream.ts` (`useVaultStream` for the owner).
+- Files: `services/fileUpload.ts` (owner only: `startFile` seals the manifest — with the file's
+  `modified` time — and creates the item; `sendFile` runs `runUpload`, three chunks in flight,
+  retries with backoff, sealing in the Web Worker `services/uploadWorker.ts`). Resume:
+  `matchesUnfinished` (name, size, modification time) only selects a candidate; `resumeOrRestart`
+  must prove the file is the same (`verifySameFile`: re-seal the first, the last and random received
+  chunks — up to 4 — with the stored FK and compare byte for byte with the stored ciphertext)
+  before reusing FK; any mismatch, or no recorded chunk, deletes that upload and starts afresh with
+  a new FK. Never seal chunks under an existing FK from a file that was not verified. Downloads in
+  `services/fileDownload.ts` (picker → origin-private temporary file → memory below 256 MiB →
+  `DownloadUnsupported`; every chunk verified, nothing left behind on failure or cancel; saved
+  blobs are `application/octet-stream`). UI: `components/FilesBlock.tsx` (owner, VaultPage chunk
+  only), `components/SharedFiles.tsx` (viewer), `components/FileDownloadButton.tsx` (both). The
+  viewer chunk must never import `fileUpload.ts`. Binary requests go through `apiPutBytes` /
+  `apiGetBytes` in `services/api/client.ts`. `file.progress` events carry counters and never move
+  the client's seq.
 - Crypto unit tests run in the Vitest `node` environment (`// @vitest-environment node`): WebCrypto
   and `Blob` come from Node, IndexedDB from `fake-indexeddb`.
 

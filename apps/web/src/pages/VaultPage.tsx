@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { AppHeader } from "../components/AppHeader";
 import { Button } from "../components/Button";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { FilesBlock } from "../components/FilesBlock";
 import { FormError } from "../components/FormError";
 import { Link } from "../components/Link";
 import { TextBlock } from "../components/TextBlock";
@@ -20,6 +21,7 @@ import {
   type VaultItem,
 } from "../services/api/vaults";
 import { buildShareLink } from "../services/crypto";
+import { fileItems, upsertItem } from "../services/files";
 import { navigate } from "../services/navigation";
 import { TextSaver, type SaveState } from "../services/textSaver";
 import {
@@ -117,6 +119,8 @@ export default function VaultPage({
   const [vault, setVault] = useState<VaultDetail | null>(null);
   const [opened, setOpened] = useState<OpenedVault | null>(null);
   const [blocks, setBlocks] = useState<Block[]>([]);
+  const [files, setFiles] = useState<VaultItem[]>([]);
+  const filesRef = useRef<VaultItem[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "gone">("loading");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -189,6 +193,8 @@ export default function VaultPage({
       lastSeq.current = detail.seq;
       setOpened(openedNow);
       setVault(detail);
+      filesRef.current = fileItems(detail.items);
+      setFiles(filesRef.current);
       if (!nameDirty.current) {
         const fresh = await openVault(detail);
         setName(fresh.name);
@@ -239,7 +245,11 @@ export default function VaultPage({
       const openedNow = openedRef.current;
       if (!openedNow) return;
       const { item } = await getItem(id, itemId);
-      if (item.type !== "text") return;
+      if (item.type === "file") {
+        filesRef.current = upsertItem(filesRef.current, item);
+        setFiles(filesRef.current);
+        return;
+      }
       const doc = await openText(openedNow.vaultKey, openedNow.vaultId, item).catch(
         () => EMPTY_DOCUMENT,
       );
@@ -293,6 +303,16 @@ export default function VaultPage({
           }
           return;
         }
+        if (event.type === "file.progress") {
+          // Upload progress (another tab or device): counters only, seq does not move.
+          const progress = event.progress;
+          if (!progress || !event.itemId) return;
+          filesRef.current = filesRef.current.map((f) =>
+            f.id === event.itemId ? { ...f, chunksReceived: progress.received } : f,
+          );
+          setFiles(filesRef.current);
+          return;
+        }
         if (event.type === "hello" || event.type === "sync") {
           if (event.seq !== lastSeq.current) await reload();
           return;
@@ -311,6 +331,8 @@ export default function VaultPage({
           savers.current.get(itemId)?.dispose();
           savers.current.delete(itemId);
           setBlocks((prev) => prev.filter((b) => b.id !== itemId));
+          filesRef.current = filesRef.current.filter((f) => f.id !== itemId);
+          setFiles(filesRef.current);
         } else {
           await reload();
         }
@@ -494,13 +516,32 @@ export default function VaultPage({
     [order[index], order[target]] = [order[target], order[index]];
     setBlocks((prev) => order.map((itemId) => prev.find((b) => b.id === itemId) as Block));
     try {
-      const { seq } = await reorderItems(id, order);
+      // The order lists every item: the text blocks as moved, then the files as they are.
+      const { seq } = await reorderItems(id, [...order, ...filesRef.current.map((f) => f.id)]);
       noteSeq(seq);
     } catch (e) {
       setError(failureMessage(e));
       enqueue(reload);
     }
   };
+
+  const onFileItem = useCallback(
+    (item: VaultItem, seq: number) => {
+      filesRef.current = upsertItem(filesRef.current, item);
+      setFiles(filesRef.current);
+      noteSeq(seq);
+    },
+    [noteSeq],
+  );
+
+  const onFileRemoved = useCallback(
+    (itemId: string, seq: number) => {
+      filesRef.current = filesRef.current.filter((f) => f.id !== itemId);
+      setFiles(filesRef.current);
+      noteSeq(seq);
+    },
+    [noteSeq],
+  );
 
   const onDelete = async () => {
     setBusy(true);
@@ -668,6 +709,15 @@ export default function VaultPage({
                 onMove={(delta) => void onMove(index, delta)}
               />
             ))}
+            <FilesBlock
+              serverVaultId={id}
+              vaultKey={opened.vaultKey}
+              vaultId={opened.vaultId}
+              items={files}
+              fileLimit={vault.fileBytesLimit}
+              onItem={onFileItem}
+              onRemoved={onFileRemoved}
+            />
             <div className="flex gap-2">
               <Button onClick={() => void onAddText()} disabled={busy}>
                 {strings.vault.addText}

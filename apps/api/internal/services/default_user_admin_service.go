@@ -13,18 +13,26 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"zara/api/internal/db"
+	"zara/api/internal/framework/blobs"
 	"zara/api/internal/framework/security"
 )
 
 // DefaultUserAdminService implements UserAdminService over PostgreSQL.
 type DefaultUserAdminService struct {
 	pool   *pgxpool.Pool
+	blobs  blobs.Store
 	logger *slog.Logger
 }
 
 // NewUserAdminService returns the user administration service.
 func NewUserAdminService(pool *pgxpool.Pool, logger *slog.Logger) *DefaultUserAdminService {
 	return &DefaultUserAdminService{pool: pool, logger: logger}
+}
+
+// WithBlobs sets the chunk store: deleting or resetting an account removes its vaults' chunks.
+func (s *DefaultUserAdminService) WithBlobs(store blobs.Store) *DefaultUserAdminService {
+	s.blobs = store
+	return s
 }
 
 // List implements UserAdminService.
@@ -155,6 +163,7 @@ func (s *DefaultUserAdminService) Approve(ctx context.Context, actor, id pgtype.
 
 // Delete implements UserAdminService.
 func (s *DefaultUserAdminService) Delete(ctx context.Context, actor, id pgtype.UUID) error {
+	var removed []pgtype.UUID
 	err := s.inTx(ctx, func(q *db.Queries) error {
 		if err := q.LockAdministratorGuard(ctx); err != nil {
 			return fmt.Errorf("administrator guard: %w", err)
@@ -170,10 +179,12 @@ func (s *DefaultUserAdminService) Delete(ctx context.Context, actor, id pgtype.U
 			return ErrSelfAction
 		}
 		// The account's vaults go first, so their open streams are told (vault.gone); sessions go
-		// with the row (ON DELETE CASCADE). File chunks, once they exist, are removed here too.
-		if _, err := deleteVaultsOfOwner(ctx, q, id); err != nil {
+		// with the row (ON DELETE CASCADE). Their chunks are removed once this commits.
+		ids, err := deleteVaultsOfOwner(ctx, q, id)
+		if err != nil {
 			return err
 		}
+		removed = ids
 		if err := q.DeleteUser(ctx, id); err != nil {
 			return fmt.Errorf("delete user: %w", err)
 		}
@@ -182,6 +193,7 @@ func (s *DefaultUserAdminService) Delete(ctx context.Context, actor, id pgtype.U
 	if err != nil {
 		return err
 	}
+	removeBlobs(ctx, s.blobs, s.logger, removed, pgtype.UUID{}, pgtype.UUID{})
 	s.logger.InfoContext(ctx, "account deleted by an administrator", slog.String("userId", uuidString(id)), slog.String("actor", uuidString(actor)))
 	return nil
 }
@@ -193,6 +205,7 @@ func (s *DefaultUserAdminService) ResetPassword(ctx context.Context, in ResetPas
 		return UserSummary{}, err
 	}
 	var out UserSummary
+	var removed []pgtype.UUID
 	err = s.inTx(ctx, func(q *db.Queries) error {
 		user, err := lockUser(ctx, q, in.ID)
 		if err != nil {
@@ -222,9 +235,11 @@ func (s *DefaultUserAdminService) ResetPassword(ctx context.Context, in ResetPas
 		}
 		// The old account key is gone, so nothing wrapped under it can be opened again: the
 		// account's vaults are deleted (plan assumption A-4).
-		if _, err := deleteVaultsOfOwner(ctx, q, in.ID); err != nil {
+		ids, err := deleteVaultsOfOwner(ctx, q, in.ID)
+		if err != nil {
 			return err
 		}
+		removed = ids
 		last, err := s.isLastAdministrator(ctx, q, updated)
 		if err != nil {
 			return err
@@ -235,6 +250,7 @@ func (s *DefaultUserAdminService) ResetPassword(ctx context.Context, in ResetPas
 	if err != nil {
 		return UserSummary{}, err
 	}
+	removeBlobs(ctx, s.blobs, s.logger, removed, pgtype.UUID{}, pgtype.UUID{})
 	s.logger.InfoContext(ctx, "password reset by an administrator", slog.String("userId", out.ID), slog.String("actor", uuidString(in.Actor)))
 	return out, nil
 }

@@ -17,6 +17,10 @@ export class VaultPage {
   readonly back: Locator;
   readonly error: Locator;
   readonly unavailable: Locator;
+  readonly filesBlock: Locator;
+  readonly dropArea: Locator;
+  readonly fileInput: Locator;
+  readonly filesMessage: Locator;
 
   constructor(private readonly page: Page) {
     this.newVault = page.getByRole("button", { name: "New vault" }).first();
@@ -34,6 +38,15 @@ export class VaultPage {
     this.back = page.getByRole("link", { name: "Back to vaults" });
     this.error = page.getByRole("alert");
     this.unavailable = page.getByRole("heading", { name: "This vault is no longer available." });
+    this.filesBlock = page.getByRole("region", { name: "Files" });
+    this.dropArea = page.getByTestId("drop-area");
+    this.fileInput = page.getByLabel("Choose files to upload");
+    this.filesMessage = this.filesBlock.getByTestId("files-message");
+  }
+
+  /** The row of file `name` in the Files block. */
+  fileRow(name: string): Locator {
+    return this.filesBlock.getByTestId("file-row").filter({ hasText: name });
   }
 
   /** The editable area of text block `n` (1-based). */

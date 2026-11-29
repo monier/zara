@@ -231,6 +231,42 @@ export const strings = {
     cancel: "Cancel",
   },
 
+  files: {
+    title: "Files",
+    drop: "Drop files here or ",
+    browse: "browse",
+    browseLabel: "Choose files to upload",
+    hint: (limit: string) => `Up to ${limit} per file`,
+    uploading: "uploading…",
+    uploadingLabel: (name: string) => `Uploading ${name}`,
+    progress: (done: number, total: number) => `${Math.round((done / Math.max(total, 1)) * 100)}%`,
+    unfinished: "Unfinished — drop the same file again to resume",
+    retrying: "Connection lost. Retrying…",
+    failed: "Upload stopped.",
+    retry: "Retry",
+    retryLabel: (name: string) => `Retry uploading ${name}`,
+    remove: "Remove",
+    removeLabel: (name: string) => `Remove ${name}`,
+    download: "Download",
+    downloadLabel: (name: string) => `Download ${name}`,
+    downloading: (percent: string) => `Downloading ${percent}`,
+    cancel: "Cancel",
+    cancelLabel: (name: string) => `Cancel the download of ${name}`,
+    cancelled: "Download cancelled. Nothing was saved.",
+    saved: (name: string) => `${name} downloaded.`,
+    tooLarge: (name: string, limit: string) => `${name} is larger than ${limit}.`,
+    tampered: "This file did not pass verification. Nothing was saved.",
+    downloadFailed: "The download failed. Nothing was saved.",
+    unsupported:
+      "This browser can't save a file this large safely. Open the link in a recent Chrome, Edge or Firefox.",
+    unreadable: "Unreadable file",
+    empty: "No files yet.",
+    resumed: (name: string) => `Resuming ${name}.`,
+    notSame: (name: string) =>
+      `${name} is not the file that was being uploaded. Uploading it from the start.`,
+    uploaded: (name: string) => `${name} uploaded.`,
+  },
+
   viewer: {
     openTitle: "Open a vault",
     vaultLabel: (id: string) => `Vault ${id}`,
@@ -291,11 +327,17 @@ export const strings = {
     SHARE_LOCKED: "Too many attempts. Try again later.",
     SHARE_PAUSED: "This vault's password is being changed. Ask the sender for the new one.",
     VIEWER_REQUIRED: "Open the link again.",
+    FILE_LAYOUT: "This file could not be prepared for upload.",
+    CHUNK_SIZE: "A part of the file was damaged on the way. Try again.",
+    UPLOAD_INCOMPLETE: "Some parts of the file have not arrived yet.",
+    UPLOAD_FINISHED: "This file is uploaded already.",
+    FILE_NOT_READY: "This file is still uploading.",
   } as Record<string, string>,
 
   /** Messages for limit errors; the API sends the limit in `data.limit` (plan section 9.1). */
   limitErrors: {
     TEXT_TOO_LARGE: (limit: number) => `A text block can hold at most ${formatBytes(limit)}.`,
+    FILE_TOO_LARGE: (limit: number) => `A file can be at most ${formatBytes(limit)}.`,
     TOO_MANY_ITEMS: (limit: number) => `A vault can hold at most ${limit} items.`,
     VAULT_TOO_LARGE: (limit: number) => `A vault can hold at most ${formatBytes(limit)} in total.`,
     LIFETIME_TOO_LONG: (limit: number) =>
@@ -310,6 +352,18 @@ export function formatBytes(n: number): string {
   if (n >= GiB && n % GiB === 0) return `${n / GiB} GiB`;
   if (n >= MiB && n % MiB === 0) return `${n / MiB} MiB`;
   return `${n} bytes`;
+}
+
+/** A file size for people: B, KB, MB or GB (binary units, one decimal). */
+export function formatSize(n: number): string {
+  const units = ["B", "KB", "MB", "GB"];
+  let value = n;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return unit === 0 ? `${n} B` : `${value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`;
 }
 
 /** The message for an error code, falling back to the generic one. */
