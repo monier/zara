@@ -1,0 +1,345 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"zara/api/internal/db"
+	"zara/api/internal/framework/blobs"
+)
+
+// retentionActor stamps the rows the retention jobs change (updated_by).
+const retentionActor = "system:retention"
+
+// DefaultRetentionService implements RetentionService over PostgreSQL and the chunk store.
+type DefaultRetentionService struct {
+	pool      *pgxpool.Pool
+	settings  SettingsService
+	blobs     blobs.Store
+	logger    *slog.Logger
+	batchSize int32
+}
+
+// NewRetentionService returns the retention service. store may be nil (no chunk sweep).
+func NewRetentionService(pool *pgxpool.Pool, settings SettingsService, store blobs.Store, logger *slog.Logger) *DefaultRetentionService {
+	return &DefaultRetentionService{pool: pool, settings: settings, blobs: store, logger: logger, batchSize: RetentionBatchSize}
+}
+
+// WithBatchSize changes how many rows one transaction handles (tests use small batches to cut a
+// run between two of them).
+func (s *DefaultRetentionService) WithBatchSize(n int32) *DefaultRetentionService {
+	s.batchSize = n
+	return s
+}
+
+// Run implements RetentionService.
+func (s *DefaultRetentionService) Run(ctx context.Context, in RetentionRun) (JobResult, error) {
+	result := in.Previous.clone()
+	flush := func() {
+		if in.Flush != nil {
+			in.Flush(result.clone())
+		}
+	}
+	add := func(key string, n int64) {
+		if n == 0 {
+			return
+		}
+		result.Removed[key] += n
+		flush()
+	}
+
+	settings, err := s.settings.Settings(ctx)
+	if err != nil {
+		return result, err
+	}
+	if in.Job == JobAccountRetention {
+		// The period of the attempt that starts the run is the one its name announces; a retry
+		// keeps it, so one run never applies two periods.
+		if result.RetentionDays == 0 {
+			result.RetentionDays = settings.AccountRetentionDays
+		}
+	}
+	result.Name = RunName(in.Job, result.RetentionDays)
+
+	if in.Trigger == TriggerSchedule {
+		paused, err := jobPaused(ctx, db.New(s.pool), in.Job)
+		if err != nil {
+			return result, err
+		}
+		if paused {
+			result.Skipped = SkippedPaused
+			flush()
+			return result, nil
+		}
+	}
+	flush()
+
+	switch in.Job {
+	case JobVaultRetention:
+		err = s.purgeVaults(ctx, add)
+	case JobAccountRetention:
+		err = s.purgeAccounts(ctx, int32(result.RetentionDays), add)
+	default:
+		err = fmt.Errorf("unknown retention job %q", in.Job)
+	}
+	return result, err
+}
+
+func jobPaused(ctx context.Context, q *db.Queries, job string) (bool, error) {
+	row, err := q.GetJobSchedule(ctx, job)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read job schedule: %w", err)
+	}
+	return row.PausedAt.Valid, nil
+}
+
+func (s *DefaultRetentionService) purgeVaults(ctx context.Context, add func(string, int64)) error {
+	if err := s.deleteExpiredVaults(ctx, add); err != nil {
+		return err
+	}
+	if err := s.deleteStaleUploads(ctx, add); err != nil {
+		return err
+	}
+	if err := s.sweepChunkFolders(ctx, add); err != nil {
+		return err
+	}
+	return s.deleteShortLivedRows(ctx, add)
+}
+
+// deleteExpiredVaults removes expired vaults batch by batch: rows (items, viewer rows by cascade)
+// and vault.gone in one transaction, chunks after it commits.
+func (s *DefaultRetentionService) deleteExpiredVaults(ctx context.Context, add func(string, int64)) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var ids []pgtype.UUID
+		err := inTx(ctx, s.pool, func(q *db.Queries) error {
+			rows, err := q.DeleteExpiredVaults(ctx, s.batchSize)
+			if err != nil {
+				return fmt.Errorf("delete expired vaults: %w", err)
+			}
+			for _, row := range rows {
+				if err := notifyVault(ctx, q, row.ID, row.Seq+1, EventVaultGone, pgtype.UUID{}); err != nil {
+					return err
+				}
+				ids = append(ids, row.ID)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		removeBlobs(ctx, s.blobs, s.logger, ids, pgtype.UUID{}, pgtype.UUID{})
+		for _, id := range ids {
+			s.logger.DebugContext(ctx, "expired vault deleted", slog.String("vaultId", uuidString(id)))
+		}
+		add(RemovedVaults, int64(len(ids)))
+		if len(ids) < int(s.batchSize) {
+			return nil
+		}
+	}
+}
+
+// deleteStaleUploads removes uploads left unfinished for StaleUploadAge as an owner's delete does:
+// under the vault's lock, with the stored total lowered, seq bumped and item.deleted announced.
+func (s *DefaultRetentionService) deleteStaleUploads(ctx context.Context, add func(string, int64)) error {
+	idle := StaleUploadAge.Seconds()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		candidates, err := db.New(s.pool).ListStaleUploads(ctx, db.ListStaleUploadsParams{IdleSeconds: idle, BatchSize: s.batchSize})
+		if err != nil {
+			return fmt.Errorf("list stale uploads: %w", err)
+		}
+		removed := 0
+		for _, c := range candidates {
+			deleted := false
+			err := inTx(ctx, s.pool, func(q *db.Queries) error {
+				if _, err := q.LockLiveVault(ctx, c.VaultID); errors.Is(err, pgx.ErrNoRows) {
+					return nil // expired or deleted meanwhile: the vault goes as a whole
+				} else if err != nil {
+					return fmt.Errorf("lock vault: %w", err)
+				}
+				size, err := q.DeleteStaleUpload(ctx, db.DeleteStaleUploadParams{ID: c.ID, VaultID: c.VaultID, IdleSeconds: idle})
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil // completed, deleted or resumed meanwhile
+				}
+				if err != nil {
+					return fmt.Errorf("delete upload: %w", err)
+				}
+				bumped, err := q.BumpVault(ctx, db.BumpVaultParams{ID: c.VaultID, BytesDelta: -size, Actor: retentionActor})
+				if err != nil {
+					return fmt.Errorf("bump vault: %w", err)
+				}
+				deleted = true
+				return notifyVault(ctx, q, c.VaultID, bumped.Seq, EventItemDeleted, c.ID)
+			})
+			if err != nil {
+				return err
+			}
+			if deleted {
+				removeBlobs(ctx, s.blobs, s.logger, nil, c.VaultID, c.ID)
+				s.logger.DebugContext(ctx, "stale upload deleted", slog.String("vaultId", uuidString(c.VaultID)), slog.String("itemId", uuidString(c.ID)))
+				removed++
+				add(RemovedUploads, 1)
+			}
+		}
+		if len(candidates) < int(s.batchSize) || removed == 0 {
+			return nil
+		}
+	}
+}
+
+// sweepChunkFolders removes chunk folders whose vault row is gone (a post-commit removal that
+// failed, or a chunk staged while its vault was being deleted) and stale staging files.
+func (s *DefaultRetentionService) sweepChunkFolders(ctx context.Context, add func(string, int64)) error {
+	if s.blobs == nil {
+		return nil
+	}
+	folders, err := s.blobs.Vaults()
+	if err != nil {
+		return fmt.Errorf("list chunk folders: %w", err)
+	}
+	const page = 1000
+	for start := 0; start < len(folders); start += page {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		names := folders[start:min(start+page, len(folders))]
+		ids := make([]pgtype.UUID, 0, len(names))
+		for _, name := range names {
+			var id pgtype.UUID
+			if id.Scan(name) == nil {
+				ids = append(ids, id)
+			}
+		}
+		existing, err := db.New(s.pool).ExistingVaultIDs(ctx, ids)
+		if err != nil {
+			return fmt.Errorf("match chunk folders: %w", err)
+		}
+		live := make(map[[16]byte]bool, len(existing))
+		for _, id := range existing {
+			live[id.Bytes] = true
+		}
+		var orphans int64
+		for _, id := range ids {
+			if live[id.Bytes] {
+				continue
+			}
+			if err := s.blobs.DeleteVault(uuidString(id)); err != nil {
+				s.logger.WarnContext(ctx, "orphan chunk folder not removed", slog.String("vaultId", uuidString(id)), slog.String("error", err.Error()))
+				continue
+			}
+			orphans++
+		}
+		add(RemovedOrphanFolders, orphans)
+	}
+	staging, err := s.blobs.SweepStaging(StagingFileAge)
+	if err != nil {
+		return fmt.Errorf("sweep staging files: %w", err)
+	}
+	add(RemovedStagingFiles, int64(staging))
+	return nil
+}
+
+// deleteShortLivedRows removes expired sessions and viewer sessions, old viewer attempts, stale
+// "viewing now" rows, idle viewer identifiers and old rate events.
+func (s *DefaultRetentionService) deleteShortLivedRows(ctx context.Context, add func(string, int64)) error {
+	q := db.New(s.pool)
+	steps := []struct {
+		key string
+		run func() (int64, error)
+	}{
+		{RemovedSessions, func() (int64, error) { return q.DeleteExpiredSessions(ctx) }},
+		{RemovedViewerSessions, func() (int64, error) { return q.DeleteExpiredViewerSessions(ctx) }},
+		{RemovedViewerAttempts, func() (int64, error) { return q.DeleteOldViewerAttempts(ctx, ViewerAttemptRetention.Seconds()) }},
+		{RemovedViewerStreams, func() (int64, error) { return q.DeleteStaleViewerStreams(ctx, ViewerStreamRetention.Seconds()) }},
+		{RemovedViewers, func() (int64, error) { return q.DeleteIdleViewers(ctx, IdleViewerAge.Seconds()) }},
+		{RemovedRateEvents, func() (int64, error) { return q.DeleteOldRateEvents(ctx, RateEventRetention.Seconds()) }},
+	}
+	for _, step := range steps {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n, err := step.run()
+		if err != nil {
+			return fmt.Errorf("delete %s: %w", step.key, err)
+		}
+		add(step.key, n)
+	}
+	return nil
+}
+
+// purgeAccounts removes the accounts past the retention period one transaction each, through the
+// path an administrator's delete takes: their vaults first (vault.gone), then the account (its
+// sessions by cascade); chunks once it commits.
+func (s *DefaultRetentionService) purgeAccounts(ctx context.Context, days int32, add func(string, int64)) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		candidates, err := db.New(s.pool).ListRetainedAccountCandidates(ctx, db.ListRetainedAccountCandidatesParams{RetentionDays: days, BatchSize: s.batchSize})
+		if err != nil {
+			return fmt.Errorf("list inactive accounts: %w", err)
+		}
+		removed := 0
+		for _, id := range candidates {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			var vaults []pgtype.UUID
+			status := ""
+			err := inTx(ctx, s.pool, func(q *db.Queries) error {
+				if _, err := q.GetUserByIDForUpdate(ctx, id); errors.Is(err, pgx.ErrNoRows) {
+					return nil // deleted meanwhile
+				} else if err != nil {
+					return fmt.Errorf("lock account: %w", err)
+				}
+				current, err := q.RetainedAccountStatus(ctx, db.RetainedAccountStatusParams{ID: id, RetentionDays: days})
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil // signed in or promoted meanwhile
+				}
+				if err != nil {
+					return fmt.Errorf("check account: %w", err)
+				}
+				if vaults, err = deleteVaultsOfOwner(ctx, q, id); err != nil {
+					return err
+				}
+				if err := q.DeleteUser(ctx, id); err != nil {
+					return fmt.Errorf("delete account: %w", err)
+				}
+				status = current
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+			if status == "" {
+				continue
+			}
+			removeBlobs(ctx, s.blobs, s.logger, vaults, pgtype.UUID{}, pgtype.UUID{})
+			s.logger.DebugContext(ctx, "account deleted by retention", slog.String("userId", uuidString(id)), slog.String("status", status), slog.Int("vaults", len(vaults)))
+			removed++
+			if status == StatusPending {
+				add(RemovedRegistrations, 1)
+			} else {
+				add(RemovedAccounts, 1)
+			}
+			add(RemovedVaults, int64(len(vaults)))
+		}
+		if len(candidates) < int(s.batchSize) || removed == 0 {
+			return nil
+		}
+	}
+}

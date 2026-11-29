@@ -3,6 +3,8 @@ import { AuthProvider, useAuth, type AuthState } from "./hooks/useAuth";
 import { usePath } from "./hooks/usePath";
 import AuthPage from "./pages/AuthPage";
 import ChangePasswordPage from "./pages/ChangePasswordPage";
+import JobRunPage from "./pages/JobRunPage";
+import JobsPage from "./pages/JobsPage";
 import PendingPage from "./pages/PendingPage";
 import SettingsPage from "./pages/SettingsPage";
 import UsersPage from "./pages/UsersPage";
@@ -17,6 +19,7 @@ const VaultPage = lazy(() => import("./pages/VaultPage"));
 const ViewerPage = lazy(() => import("./pages/ViewerPage"));
 
 const VAULT_PATH = /^\/vaults\/([0-9a-f-]{36})$/;
+const JOB_RUN_PATH = /^\/jobs\/runs\/([1-9][0-9]{0,17})$/;
 
 function Splash() {
   return (
@@ -31,7 +34,9 @@ function Splash() {
 
 const SIGNED_OUT_PATHS = ["/signin", "/register"];
 /** The administration: Global-ReadWrite only (the server refuses everyone else as well). */
-const ADMIN_PATHS = ["/users", "/settings"];
+const ADMIN_PATHS = ["/users", "/settings", "/jobs"];
+
+const isAdminPath = (path: string) => ADMIN_PATHS.includes(path) || JOB_RUN_PATH.test(path);
 
 /**
  * The route guard: where the current auth state may be, given the requested path. Signed out →
@@ -44,8 +49,7 @@ export function allowedPath(state: AuthState, path: string): string | null {
   const { account } = state;
   if (account.status === "pending") return "/pending";
   if (account.mustChangePassword) return "/change-password";
-  if (ADMIN_PATHS.includes(path) && !hasPermission(account, Permissions.globalReadWrite))
-    return "/";
+  if (isAdminPath(path) && !hasPermission(account, Permissions.globalReadWrite)) return "/";
   return ["/signin", "/register", "/pending", "/change-password"].includes(path) ? "/" : path;
 }
 
@@ -68,6 +72,13 @@ function OwnerApp() {
     return <ChangePasswordPage account={state.account} onSignOut={onSignOut} />;
   if (path === "/users") return <UsersPage account={state.account} onSignOut={onSignOut} />;
   if (path === "/settings") return <SettingsPage account={state.account} onSignOut={onSignOut} />;
+  if (path === "/jobs") return <JobsPage account={state.account} onSignOut={onSignOut} />;
+  const run = JOB_RUN_PATH.exec(path);
+  if (run) {
+    return (
+      <JobRunPage key={run[1]} id={Number(run[1])} account={state.account} onSignOut={onSignOut} />
+    );
+  }
   const vault = VAULT_PATH.exec(path);
   if (vault) {
     return (

@@ -67,3 +67,88 @@ export const getSettings = () =>
 
 export const putSettings = (settings: InstanceSettings) =>
   apiRequest<InstanceSettings>("PUT", "/admin/settings", settings, session);
+
+/** What a retention run removed, by kind (plan section 9.2). */
+export type RemovedCounts = Partial<
+  Record<
+    | "vaults"
+    | "uploads"
+    | "orphanFolders"
+    | "stagingFiles"
+    | "sessions"
+    | "viewerSessions"
+    | "viewerAttempts"
+    | "viewerStreams"
+    | "viewers"
+    | "rateEvents"
+    | "accounts"
+    | "registrations",
+    number
+  >
+>;
+
+export type JobKey = "vault-retention" | "account-retention";
+
+export type JobRunStatus =
+  "queued" | "running" | "retrying" | "succeeded" | "skipped" | "failed" | "cancelled";
+
+/** One run of a retention job; `id` is its unique run id. */
+export interface JobRun {
+  id: number;
+  job: JobKey;
+  name: string;
+  trigger: "schedule" | "manual";
+  requestedBy: string | null;
+  status: JobRunStatus;
+  attempt: number;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  retentionDays: number | null;
+  removed: RemovedCounts;
+  error: string | null;
+}
+
+/** One retention job with its schedule and state. */
+export interface JobDefinition {
+  key: JobKey;
+  schedule: string;
+  enabled: boolean;
+  pausedAt: string | null;
+  nextRunAt: string | null;
+  lastRun: JobRun | null;
+  activeRun: JobRun | null;
+  retentionDays: number | null;
+}
+
+export const listJobs = () =>
+  apiRequest<{ jobs: JobDefinition[] }>("GET", "/admin/jobs", undefined, session);
+
+/** Pauses (false) or resumes (true) a job's schedule. Plan section 5's PATCH is PUT. */
+export const setJobEnabled = (key: JobKey, enabled: boolean) =>
+  apiRequest<{ job: JobDefinition }>("PUT", `/admin/jobs/${key}`, { enabled }, session);
+
+/** Queues a run, or returns the one already waiting or running. */
+export const runJobNow = (key: JobKey) =>
+  apiRequest<{ run: JobRun; alreadyRunning: boolean }>(
+    "POST",
+    `/admin/jobs/${key}/run`,
+    undefined,
+    session,
+  );
+
+export const listJobRuns = (query: { skip?: number; take?: number } = {}) => {
+  const params = new URLSearchParams();
+  if (query.skip) params.set("skip", String(query.skip));
+  if (query.take) params.set("take", String(query.take));
+  const search = params.toString();
+  return apiRequest<Page<JobRun>>(
+    "GET",
+    `/admin/job-runs${search ? `?${search}` : ""}`,
+    undefined,
+    session,
+  );
+};
+
+export const getJobRun = (id: number) =>
+  apiRequest<{ run: JobRun }>("GET", `/admin/job-runs/${id}`, undefined, session);

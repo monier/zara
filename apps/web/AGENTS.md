@@ -60,12 +60,18 @@ changePassword}`); it revalidates the account with `GET /auth/me` on start, so p
   before reusing FK; any mismatch, or no recorded chunk, deletes that upload and starts afresh with
   a new FK. Never seal chunks under an existing FK from a file that was not verified. Downloads in
   `services/fileDownload.ts` (picker → origin-private temporary file → memory below 256 MiB →
-  `DownloadUnsupported`; every chunk verified, nothing left behind on failure or cancel; saved
+  `DownloadUnsupported`; every chunk verified, nothing left behind on failure or cancel — private temp files go through
+  `removePrivateEntry`, which retries while the browser still holds an aborted file; saved
   blobs are `application/octet-stream`). UI: `components/FilesBlock.tsx` (owner, VaultPage chunk
   only), `components/SharedFiles.tsx` (viewer), `components/FileDownloadButton.tsx` (both). The
   viewer chunk must never import `fileUpload.ts`. Binary requests go through `apiPutBytes` /
   `apiGetBytes` in `services/api/client.ts`. `file.progress` events carry counters and never move
   the client's seq.
+- Jobs (administration, Global-ReadWrite): `pages/JobsPage.tsx` (two job cards with the pause
+  switch and Run now, then the run history; polls every 1.5 s while a run is active, else 10 s) and
+  `pages/JobRunPage.tsx` (`/jobs/runs/{id}`); calls in `services/api/admin.ts`, formatting in
+  `utils/jobs.ts`, the status pill in `components/StatusPill.tsx`. The Settings page's Retention
+  card edits `vault.defaultLifetimeHours`, `vault.maxLifetimeHours`, `accounts.retentionDays`.
 - Crypto unit tests run in the Vitest `node` environment (`// @vitest-environment node`): WebCrypto
   and `Blob` come from Node, IndexedDB from `fake-indexeddb`.
 

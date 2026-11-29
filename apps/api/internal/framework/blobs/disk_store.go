@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
+	"time"
 )
 
 // idPattern accepts only canonical lower-case UUIDs: no path separator, no "..", nothing a caller
@@ -180,6 +182,47 @@ func (s *DiskStore) Vaults() ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// SweepStaging implements Store. It looks only where staging files are written
+// (<vault>/<item>/.staging-*), and a staging file in use is younger than olderThan: a chunk copy
+// never takes a day.
+func (s *DiskStore) SweepStaging(olderThan time.Duration) (int, error) {
+	vaults, err := s.Vaults()
+	if err != nil {
+		return 0, err
+	}
+	cutoff := time.Now().Add(-olderThan)
+	removed := 0
+	for _, vault := range vaults {
+		items, err := os.ReadDir(filepath.Join(s.root, vault))
+		if err != nil {
+			continue // removed meanwhile
+		}
+		for _, item := range items {
+			if !item.IsDir() || !idPattern.MatchString(item.Name()) {
+				continue
+			}
+			dir := filepath.Join(s.root, vault, item.Name())
+			files, err := os.ReadDir(dir)
+			if err != nil {
+				continue
+			}
+			for _, f := range files {
+				if f.IsDir() || !strings.HasPrefix(f.Name(), stagingPrefix) {
+					continue
+				}
+				info, err := f.Info()
+				if err != nil || info.ModTime().After(cutoff) {
+					continue
+				}
+				if err := os.Remove(filepath.Join(dir, f.Name())); err == nil {
+					removed++
+				}
+			}
+		}
+	}
+	return removed, nil
 }
 
 type diskStaged struct {

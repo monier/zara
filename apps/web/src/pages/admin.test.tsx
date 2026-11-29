@@ -1,7 +1,8 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AdminUser, InstanceSettings } from "../services/api/admin";
+import type { AdminUser, InstanceSettings, JobDefinition, JobRun } from "../services/api/admin";
+import JobsPage from "./JobsPage";
 import type { Account } from "../services/api/auth";
 import SettingsPage from "./SettingsPage";
 import UsersPage from "./UsersPage";
@@ -65,6 +66,45 @@ const settings: InstanceSettings = {
   accounts: { retentionDays: 90 },
 };
 
+const finished: JobRun = {
+  id: 41,
+  job: "vault-retention",
+  name: "Vault retention — delete expired vaults",
+  trigger: "schedule",
+  requestedBy: null,
+  status: "succeeded",
+  attempt: 1,
+  createdAt: "2026-11-29T10:00:00Z",
+  startedAt: "2026-11-29T10:00:00Z",
+  finishedAt: "2026-11-29T10:00:00.2Z",
+  retentionDays: null,
+  removed: { vaults: 2, uploads: 1 },
+  error: null,
+};
+
+const jobs: JobDefinition[] = [
+  {
+    key: "vault-retention",
+    schedule: "every-minute",
+    enabled: true,
+    pausedAt: null,
+    nextRunAt: "2026-11-29T10:01:00Z",
+    lastRun: finished,
+    activeRun: null,
+    retentionDays: null,
+  },
+  {
+    key: "account-retention",
+    schedule: "daily-03:00-utc",
+    enabled: false,
+    pausedAt: "2026-11-29T09:00:00Z",
+    nextRunAt: null,
+    lastRun: null,
+    activeRun: null,
+    retentionDays: 90,
+  },
+];
+
 const calls: { method: string; url: string; body: unknown }[] = [];
 
 function ok(data: unknown) {
@@ -90,6 +130,16 @@ beforeEach(() => {
       calls.push({ method, url, body: init.body ? JSON.parse(init.body as string) : undefined });
       if (url.startsWith("/api/v1/admin/users") && method === "GET")
         return ok({ items: users, page: { skip: 0, take: 200, total: users.length } });
+      if (url === "/api/v1/admin/jobs") return ok({ jobs });
+      if (url.startsWith("/api/v1/admin/job-runs"))
+        return ok({ items: [finished], page: { skip: 0, take: 50, total: 1 } });
+      if (url === "/api/v1/admin/jobs/vault-retention/run")
+        return ok({
+          run: { ...finished, id: 42, status: "queued", removed: {} },
+          alreadyRunning: false,
+        });
+      if (url === "/api/v1/admin/jobs/account-retention")
+        return ok({ job: { ...jobs[1], enabled: true, nextRunAt: "2026-11-30T03:00:00Z" } });
       if (url === "/api/v1/admin/settings")
         return ok(method === "PUT" ? calls.at(-1)?.body : settings);
       return ok({ user: users[0] });
@@ -182,11 +232,15 @@ describe("UsersPage", () => {
 });
 
 describe("SettingsPage", () => {
-  it("shows the Registration and Limits cards only", async () => {
+  it("shows the Registration, Limits and Retention cards", async () => {
     render(<SettingsPage account={me} onSignOut={() => undefined} />);
     expect(await screen.findByRole("region", { name: "Registration" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Limits" })).toBeInTheDocument();
-    expect(screen.getAllByRole("region")).toHaveLength(2);
+    expect(screen.getByRole("region", { name: "Retention" })).toBeInTheDocument();
+    expect(screen.getAllByRole("region")).toHaveLength(3);
+    await waitFor(() => expect(screen.getByLabelText("Default vault lifetime")).toHaveValue(5));
+    expect(screen.getByLabelText(/Longest vault lifetime/)).toHaveValue(168);
+    expect(screen.getByLabelText(/Delete accounts not signed in for/)).toHaveValue(90);
     await waitFor(() => expect(screen.getByLabelText("Text item")).toHaveValue(4));
     expect(screen.getByLabelText("File")).toHaveValue(2048);
     expect(screen.getByLabelText("Vault, total")).toHaveValue(10);
@@ -208,5 +262,64 @@ describe("SettingsPage", () => {
       registration: { autoApprove: true },
       limits: { ...settings.limits, textItemBytes: 8 * 1024 * 1024 },
     });
+  });
+});
+
+describe("SettingsPage retention", () => {
+  it("sends the retention values it shows", async () => {
+    render(<SettingsPage account={me} onSignOut={() => undefined} />);
+    const days = await screen.findByLabelText(/Delete accounts not signed in for/);
+    await waitFor(() => expect(days).toHaveValue(90));
+    await userEvent.clear(days);
+    await userEvent.type(days, "30");
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    expect(calls.find((c) => c.method === "PUT")?.body).toEqual({
+      ...settings,
+      accounts: { retentionDays: 30 },
+    });
+  });
+});
+
+describe("JobsPage", () => {
+  it("shows both jobs with their schedule and the run history", async () => {
+    render(<JobsPage account={me} onSignOut={() => undefined} />);
+    const cards = await screen.findAllByTestId("job-card");
+    expect(cards).toHaveLength(2);
+    expect(within(cards[0]).getByRole("heading", { name: "Vault retention" })).toBeInTheDocument();
+    expect(within(cards[0]).getByText("Every minute")).toBeInTheDocument();
+    expect(within(cards[1]).getByTestId("next-run")).toHaveTextContent("paused");
+    expect(within(cards[1]).getByText(/not signed in for 90 days/)).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Enable Account retention" })).not.toBeChecked();
+    const row = await screen.findByTestId("run-row");
+    expect(row).toHaveTextContent("Vault retention — delete expired vaults");
+    expect(row).toHaveTextContent("Succeeded");
+    expect(within(row).getByTestId("run-removed")).toHaveTextContent(
+      "2 vaults, 1 abandoned upload",
+    );
+    expect(within(row).getByRole("link", { name: "Open run 41" })).toHaveAttribute(
+      "href",
+      "/jobs/runs/41",
+    );
+  });
+
+  it("runs a job now and resumes a paused one", async () => {
+    render(<JobsPage account={me} onSignOut={() => undefined} />);
+    const cards = await screen.findAllByTestId("job-card");
+    await userEvent.click(within(cards[0]).getByRole("button", { name: "Run now" }));
+    expect(await screen.findByText("Run #42 started.")).toBeInTheDocument();
+    expect(calls).toContainEqual({
+      method: "POST",
+      url: "/api/v1/admin/jobs/vault-retention/run",
+      body: undefined,
+    });
+    await userEvent.click(screen.getByRole("switch", { name: "Enable Account retention" }));
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: "PUT",
+        url: "/api/v1/admin/jobs/account-retention",
+        body: { enabled: true },
+      }),
+    );
   });
 });

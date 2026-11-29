@@ -83,12 +83,6 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, migrator 
 	// PostgreSQL is still starting, instead of crashing on a cold start.
 	go migrator.UpUntilDone(ctx)
 
-	// Insert-only for now: no job is registered yet. Kept wired so services can enqueue durably.
-	if _, err := jobs.NewClient(pool, cfg.DBSchema, logger); err != nil {
-		logger.Error("refusing to start", slog.String("error", err.Error()))
-		return 1
-	}
-
 	if err := httpx.CheckWebApp(cfg.WebDir); err != nil {
 		logger.Warn("web app not found; only the API is served", slog.String("webDir", cfg.WebDir))
 	}
@@ -106,6 +100,33 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, migrator 
 		return 1
 	}
 	files := services.NewFileService(pool, settings, blobStore, logger)
+
+	// Retention jobs (plan section 9.2): River workers and periodic jobs, durable in PostgreSQL.
+	// Every instance works runs; the elected leader alone inserts the scheduled ones.
+	jobService := services.NewJobService(pool, settings, services.DefaultJobSchedules, logger)
+	jobClient, err := jobs.NewClient(pool, cfg.DBSchema, logger, jobs.Options{
+		Workers:      controllers.NewRetentionWorkers(services.NewRetentionService(pool, settings, blobStore, logger), logger),
+		PeriodicJobs: jobService.PeriodicJobs(),
+		Queues:       map[string]int{services.JobQueue: 2},
+		JobTimeout:   services.RetentionJobTimeout,
+		RescueAfter:  services.RetentionJobRescueAfter,
+	})
+	if err != nil {
+		logger.Error("refusing to start", slog.String("error", err.Error()))
+		return 1
+	}
+	jobService.WithClient(jobClient)
+	// River's tables come from the migrations: start working once they are applied.
+	go func() {
+		select {
+		case <-migrator.Done():
+		case <-ctx.Done():
+			return
+		}
+		if err := jobClient.Start(ctx); err != nil {
+			logger.Error("jobs not started", slog.String("error", err.Error()))
+		}
+	}()
 
 	validator := validation.New()
 	sessions := services.NewSessionService(pool, hasher)
@@ -132,6 +153,7 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, migrator 
 		Account:       controllers.NewAuthController(accounts, validator, addresses, logger),
 		AdminUsers:    controllers.NewAdminUsersController(services.NewUserAdminService(pool, logger).WithBlobs(blobStore), validator, logger),
 		AdminSettings: controllers.NewAdminSettingsController(settings, validator, logger),
+		AdminJobs:     controllers.NewAdminJobsController(jobService, validator, logger),
 		Vaults:        controllers.NewVaultsController(services.NewVaultService(pool, settings, logger).WithBlobs(blobStore), settings, hub, validator, logger).WithFiles(files),
 		Share:         controllers.NewShareController(shares, hub, hasher, addresses, validator, logger).WithFiles(files),
 		WebApp:        httpx.WebApp(cfg.WebDir),
@@ -166,6 +188,14 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, migrator 
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		logger.Error("shutdown failed", slog.String("error", err.Error()))
 		return 1
+	}
+	// A run still going is cancelled; River records it as failed and another instance retries it.
+	select {
+	case <-migrator.Done():
+		if err := jobClient.StopAndCancel(shutdownCtx); err != nil {
+			logger.Warn("jobs not stopped cleanly", slog.String("error", err.Error()))
+		}
+	default:
 	}
 	return 0
 }

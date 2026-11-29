@@ -7,6 +7,7 @@ import {
   DownloadUnsupported,
   MEMORY_LIMIT,
   downloadFile,
+  removePrivateEntry,
   strategiesFor,
   type SaveEnvironment,
 } from "./fileDownload";
@@ -181,5 +182,32 @@ describe("downloadFile", () => {
     ).rejects.toBeInstanceOf(DownloadCancelled);
     expect(saved).toHaveLength(0);
     expect(directory.entries.size).toBe(0);
+  });
+});
+
+describe("removePrivateEntry", () => {
+  it("retries while the browser still holds the file, then removes it", async () => {
+    const entries = new Set(["zara-download-x"]);
+    let refusals = 2;
+    const root = {
+      removeEntry: async (name: string) => {
+        if (refusals-- > 0) throw new DOMException("busy", "NoModificationAllowedError");
+        entries.delete(name);
+      },
+    } as unknown as Parameters<typeof removePrivateEntry>[0];
+    await removePrivateEntry(root, "zara-download-x");
+    expect(entries.size).toBe(0);
+  });
+
+  it("stops at once when the entry is already gone", async () => {
+    let calls = 0;
+    const root = {
+      removeEntry: async () => {
+        calls += 1;
+        throw new DOMException("gone", "NotFoundError");
+      },
+    } as unknown as Parameters<typeof removePrivateEntry>[0];
+    await removePrivateEntry(root, "zara-download-y");
+    expect(calls).toBe(1);
   });
 });

@@ -174,6 +174,23 @@ async function viaPicker(options: DownloadOptions, handle: FileHandle): Promise<
   }
 }
 
+/**
+ * Removes a private file, retrying briefly: right after a writable stream is aborted the browser
+ * may still hold the file (its swap file is released asynchronously) and refuse the removal, which
+ * would leave decrypted bytes behind.
+ */
+export async function removePrivateEntry(root: DirectoryHandle, name: string, tries = 25) {
+  for (let i = 0; i < tries; i++) {
+    try {
+      await root.removeEntry(name);
+      return;
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "NotFoundError") return;
+      await new Promise((resolve) => setTimeout(resolve, Math.min(100 * (i + 1), 500)));
+    }
+  }
+}
+
 async function viaPrivateFile(options: DownloadOptions, root: DirectoryHandle): Promise<void> {
   // Leftovers of an earlier session (a closed tab) go first.
   if (root.keys) {
@@ -196,7 +213,7 @@ async function viaPrivateFile(options: DownloadOptions, root: DirectoryHandle): 
     setTimeout(() => void root.removeEntry(name).catch(() => undefined), TEMP_KEEP_MS);
   } catch (error) {
     await writable?.abort().catch(() => undefined);
-    await root.removeEntry(name).catch(() => undefined);
+    await removePrivateEntry(root, name);
     throw asCancel(error, options.signal);
   }
 }
@@ -244,7 +261,7 @@ export async function downloadFile(options: DownloadOptions): Promise<SaveStrate
         // Some browsers expose the private file system without writable streams.
         const probe = await root.getFileHandle(`${TEMP_PREFIX}probe`, { create: true });
         const supported = typeof probe.createWritable === "function";
-        await root.removeEntry(`${TEMP_PREFIX}probe`).catch(() => undefined);
+        await removePrivateEntry(root, `${TEMP_PREFIX}probe`);
         if (!supported) continue;
       } catch {
         continue;

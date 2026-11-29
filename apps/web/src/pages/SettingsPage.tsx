@@ -51,6 +51,39 @@ const LIMITS = [
 
 type LimitKey = (typeof LIMITS)[number]["key"];
 
+/** The Retention card's values (plan section 9.1): whole hours and days. */
+const RETENTION = [
+  {
+    key: "defaultLifetimeHours",
+    label: strings.settings.defaultLifetime,
+    hint: "",
+    unitLabel: strings.settings.units.hours,
+    min: 1,
+    max: 168,
+  },
+  {
+    key: "maxLifetimeHours",
+    label: strings.settings.maxLifetime,
+    hint: strings.settings.maxLifetimeHint,
+    unitLabel: strings.settings.units.hours,
+    min: 1,
+    max: 168,
+  },
+  {
+    key: "retentionDays",
+    label: strings.settings.accountRetention,
+    hint: strings.settings.accountRetentionHint,
+    unitLabel: strings.settings.units.days,
+    min: 30,
+    max: 365,
+  },
+] as const;
+
+type RetentionKey = (typeof RETENTION)[number]["key"];
+
+const numberClass =
+  "min-h-8 w-24 rounded-lg border border-stone-300 bg-white px-2 py-1 text-right text-stone-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 dark:border-stone-600 dark:bg-stone-900 dark:text-stone-100 dark:focus-visible:outline-teal-400";
+
 function Card({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
     <section
@@ -69,9 +102,9 @@ const rowClass =
   "flex items-center justify-between gap-4 border-t border-stone-100 py-2.5 first-of-type:border-0 dark:border-stone-800";
 
 /**
- * Instance settings (mockup tab "Settings", Global-ReadWrite only): the Registration and Limits
- * cards. Retention and single sign-on arrive with their own work; the page always sends every
- * setting back, so values it does not show are kept.
+ * Instance settings (mockup tab "Settings", Global-ReadWrite only): the Registration, Limits and
+ * Retention cards. Single sign-on arrives with its own work; the page always sends every setting
+ * back, so values it does not show are kept.
  */
 export default function SettingsPage({
   account,
@@ -87,6 +120,11 @@ export default function SettingsPage({
     vaultBytes: "",
     itemsPerVault: "",
   });
+  const [retention, setRetention] = useState<Record<RetentionKey, string>>({
+    defaultLifetimeHours: "",
+    maxLifetimeHours: "",
+    retentionDays: "",
+  });
   const [autoApprove, setAutoApprove] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
@@ -95,6 +133,11 @@ export default function SettingsPage({
   const show = (value: api.InstanceSettings) => {
     setSettings(value);
     setAutoApprove(value.registration.autoApprove);
+    setRetention({
+      defaultLifetimeHours: String(value.vault.defaultLifetimeHours),
+      maxLifetimeHours: String(value.vault.maxLifetimeHours),
+      retentionDays: String(value.accounts.retentionDays),
+    });
     setLimits(
       Object.fromEntries(
         LIMITS.map(({ key, unit }) => [
@@ -127,6 +170,11 @@ export default function SettingsPage({
         limits: Object.fromEntries(
           LIMITS.map(({ key, unit }) => [key, Math.round(Number(limits[key]) * unit)]),
         ) as api.InstanceSettings["limits"],
+        vault: {
+          defaultLifetimeHours: Math.round(Number(retention.defaultLifetimeHours)),
+          maxLifetimeHours: Math.round(Number(retention.maxLifetimeHours)),
+        },
+        accounts: { retentionDays: Math.round(Number(retention.retentionDays)) },
       };
       show(await api.putSettings(next));
       setSaved(true);
@@ -193,6 +241,44 @@ export default function SettingsPage({
                         setLimits((current) => ({ ...current, [key]: e.target.value }))
                       }
                       className="min-h-8 w-24 rounded-lg border border-stone-300 bg-white px-2 py-1 text-right text-stone-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 dark:border-stone-600 dark:bg-stone-900 dark:text-stone-100 dark:focus-visible:outline-teal-400"
+                    />
+                    <span
+                      id={`settings-${key}-unit`}
+                      className="min-w-11 text-sm text-stone-600 dark:text-stone-300"
+                    >
+                      {unitLabel}
+                    </span>
+                  </span>
+                </div>
+              ))}
+            </Card>
+            <Card id="settings-retention" title={strings.settings.retention}>
+              {RETENTION.map(({ key, label, hint, unitLabel, min, max }) => (
+                <div key={key} className={rowClass}>
+                  <label htmlFor={`settings-${key}`}>
+                    {label}
+                    {hint && (
+                      <span className="block text-sm text-stone-600 dark:text-stone-300">
+                        {hint}
+                      </span>
+                    )}
+                  </label>
+                  <span className="flex items-center gap-2">
+                    <input
+                      id={`settings-${key}`}
+                      type="number"
+                      inputMode="numeric"
+                      required
+                      min={min}
+                      max={max}
+                      step={1}
+                      disabled={!settings}
+                      aria-describedby={`settings-${key}-unit`}
+                      value={retention[key]}
+                      onChange={(e) =>
+                        setRetention((current) => ({ ...current, [key]: e.target.value }))
+                      }
+                      className={numberClass}
                     />
                     <span
                       id={`settings-${key}-unit`}

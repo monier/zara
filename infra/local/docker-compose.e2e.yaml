@@ -96,6 +96,10 @@ services:
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}_e2e?sslmode=disable
       DB_SCHEMA: ${DB_SCHEMA}_race
+      # Its own chunk folder inside the shared volume: the retention job's sweep of chunk folders
+      # without a vault row must only ever see the folders of its own schema (a BLOB_DIR belongs to
+      # exactly one database schema). The main instances ignore this non-UUID folder.
+      BLOB_DIR: /data/blobs/race
       TRUSTED_PROXY_HEADER: X-Forwarded-For
       TRUSTED_PROXY_CIDRS: 0.0.0.0/0,::/0
       # e2e only: the share-password clock follows the offset the suite writes to the database

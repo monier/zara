@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -26,12 +27,17 @@ type Migrator struct {
 	fsys   fs.FS
 	logger *slog.Logger
 	done   atomic.Bool
+	once   sync.Once
+	ready  chan struct{}
 }
 
 // NewMigrator returns a migrator applying the migrations in fsys to schema.
 func NewMigrator(pool *pgxpool.Pool, schema string, fsys fs.FS, logger *slog.Logger) *Migrator {
-	return &Migrator{pool: pool, schema: schema, fsys: fsys, logger: logger}
+	return &Migrator{pool: pool, schema: schema, fsys: fsys, logger: logger, ready: make(chan struct{})}
 }
+
+// Done is closed once this instance has applied every migration.
+func (m *Migrator) Done() <-chan struct{} { return m.ready }
 
 // Ready reports whether this instance has applied every migration (services.ReadinessGate).
 func (m *Migrator) Ready() bool { return m.done.Load() }
@@ -66,6 +72,7 @@ func (m *Migrator) Up(ctx context.Context) error {
 	}
 
 	m.done.Store(true)
+	m.once.Do(func() { close(m.ready) })
 	return nil
 }
 

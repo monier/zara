@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -121,4 +122,29 @@ func TestDeleteItemAndVault(t *testing.T) {
 	require.NoError(t, s.DeleteVault(vaultA), "absent is fine")
 	vaults, _ = s.Vaults()
 	assert.Empty(t, vaults)
+}
+
+func TestSweepStagingRemovesOnlyOldStagingFiles(t *testing.T) {
+	s := newStore(t)
+	staged, err := s.Stage(vaultA, itemA, 0, bytes.NewReader([]byte("abc")), 3)
+	require.NoError(t, err)
+	require.NoError(t, staged.Commit())
+	fresh, err := s.Stage(vaultA, itemA, 1, bytes.NewReader([]byte("def")), 3)
+	require.NoError(t, err)
+	defer fresh.Discard()
+	old, err := s.Stage(vaultA, itemB, 0, bytes.NewReader([]byte("ghi")), 3)
+	require.NoError(t, err)
+	oldPath := old.(*diskStaged).tmp
+	past := time.Now().Add(-48 * time.Hour)
+	require.NoError(t, os.Chtimes(oldPath, past, past))
+	// A committed chunk is never a staging file, however old.
+	chunk := filepath.Join(s.Root(), vaultA, itemA, "0")
+	require.NoError(t, os.Chtimes(chunk, past, past))
+
+	removed, err := s.SweepStaging(24 * time.Hour)
+	require.NoError(t, err)
+	assert.Equal(t, 1, removed)
+	assert.NoFileExists(t, oldPath)
+	assert.FileExists(t, fresh.(*diskStaged).tmp)
+	assert.FileExists(t, chunk)
 }

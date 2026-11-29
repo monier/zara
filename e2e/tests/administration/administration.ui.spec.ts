@@ -498,7 +498,7 @@ test.describe("Administration — users and settings @ui", () => {
       await page.keyboard.press("Enter");
       await expect(settings.heading).toBeVisible();
       await expect(settings.save).toBeEnabled();
-      await expect(settings.cards).toHaveCount(2);
+      await expect(settings.cards).toHaveCount(3);
       await tabTo(page, settings.autoApprove);
       await tabTo(page, settings.textItem);
       await tabTo(page, settings.save);

@@ -6,6 +6,7 @@ package blobs
 import (
 	"errors"
 	"io"
+	"time"
 )
 
 // ErrSizeMismatch is a chunk body whose length is not the length the upload declared.
@@ -34,6 +35,9 @@ type Store interface {
 	// Vaults lists the vault ids that have a directory — for the retention job's sweep of chunk
 	// directories whose vault no longer exists (draft 8).
 	Vaults() ([]string, error)
+	// SweepStaging removes staging files older than olderThan (left by an instance that stopped in
+	// the middle of a chunk) and reports how many it removed.
+	SweepStaging(olderThan time.Duration) (int, error)
 }
 
 // Staged is a chunk written to its staging file, not yet visible.

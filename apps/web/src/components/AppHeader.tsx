@@ -42,7 +42,7 @@ function usePendingCount(enabled: boolean, path: string): number {
 
 /**
  * The top bar: the brand, and for a signed-in owner the navigation, their email and Sign out. The
- * Users and Settings links exist only for Global-ReadWrite (the server refuses everyone else).
+ * Users, Settings and Jobs links exist only for Global-ReadWrite (the server refuses everyone else).
  */
 export function AppHeader({ account, onSignOut }: AppHeaderProps) {
   const path = usePath();
@@ -90,6 +90,13 @@ export function AppHeader({ account, onSignOut }: AppHeaderProps) {
                   className={tabClass(current("/settings"))}
                 >
                   {strings.header.settings}
+                </Link>
+                <Link
+                  to="/jobs"
+                  aria-current={current("/jobs") ? "page" : undefined}
+                  className={tabClass(current("/jobs"))}
+                >
+                  {strings.header.jobs}
                 </Link>
               </>
             )}

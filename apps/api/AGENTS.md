@@ -4,7 +4,7 @@ The root `AGENTS.md` applies in full. This file adds only what is specific to th
 
 ## Role
 
-- The Go backend: the HTTP API under `/api/v1`, server-sent events and jobs (later), and the host of
+- The Go backend: the HTTP API under `/api/v1`, server-sent events, the retention jobs, and the host of
   the built web app (Option B) from `WEB_DIR` with an SPA fallback. `/api/*` is never answered by
   the web app: unknown API routes get the `NOT_FOUND` envelope.
 - Architecture: **Layered, CQRS off**; entry layer: `controllers`. Layout per the runner's
@@ -12,7 +12,7 @@ The root `AGENTS.md` applies in full. This file adds only what is specific to th
   `internal/framework` (config, logging, httpx, database, jobs). No `repositories` layer: services
   will use the `sqlc`-generated queries directly.
 - Stack: `net/http` + `chi`, `pgx` + `sqlc`, `goose` (embedded SQL migrations), `log/slog` (JSON on
-  stdout), `River` (PostgreSQL-backed jobs; insert-only client until the first job).
+  stdout), `River` (PostgreSQL-backed jobs: the two retention jobs).
 - Every response carries the plan section 11 headers (`internal/framework/httpx/security_headers.go`);
   API responses add `Cache-Control: no-store`.
 
@@ -31,7 +31,7 @@ Read once in `internal/framework/config`. Secrets go through `SecretProvider`
 | `LOG_LEVEL` | no (`info`) | `verbose`, `debug`, `info`, `warning`, `error` |
 | `TRUSTED_PROXY_HEADER` | no (empty) | Header carrying the client address set by a reverse proxy (e.g. `X-Forwarded-For`); empty = the connection peer is the client |
 | `TRUSTED_PROXY_CIDRS` | with the header | Comma-separated networks of the proxies allowed to set it; the header of any other peer is ignored |
-| `BLOB_DIR` | no (`/data/blobs`) | Folder of file chunk ciphertext: a volume shared by every instance. Created if absent; the API refuses to start when it is not writable |
+| `BLOB_DIR` | no (`/data/blobs`) | Folder of file chunk ciphertext: a volume shared by every instance of one schema (the retention job deletes folders with no vault row in `DB_SCHEMA`, so two schemas never share one `BLOB_DIR`). Created if absent; the API refuses to start when it is not writable |
 | `ZARA_E2E_TEST_CLOCK` | no (empty) | `enabled` only in `infra/local/docker-compose.e2e.yaml`: the share-password clock adds the `settings` row `test.clockOffsetSeconds`. Any other value refuses to start; the image and the dev stack never set it |
 
 ## Database
@@ -121,9 +121,38 @@ Read once in `internal/framework/config`. Secrets go through `SecretProvider`
 - Chunk routes take raw `application/octet-stream` bodies capped at the chunk's exact length
   (`http.MaxBytesReader`), never `DecodeJSON`. A proxy in front must accept 4 MiB + 16 byte bodies.
 - Deleting a file item, a vault or an account removes chunks after the commit (`removeBlobs`, a
-  failure is logged). Draft 8's retention job must also remove uploads unfinished for 24 h
-  (`vault_items_uploading_idx`) through `VaultService.DeleteItem`-like code, and sweep
-  `blobs.Store.Vaults()` directories with no vault row.
+  failure is logged); the vault retention job sweeps what a failed removal left (folders with no
+  vault row, staging files older than a day) and uploads idle for 24 h.
+
+## Retention jobs
+
+- Plan section 9.2. River (`internal/framework/jobs`, `jobs.NewClient` with `jobs.Options`):
+  queue `retention` (2 workers), `JobTimeout` 10 min, `RescueStuckJobsAfter` 15 min, finished runs
+  kept 7 days (failed 30). The client starts in `cmd/api/main.go` once `Migrator.Done()` (River's
+  tables exist) and is stopped with `StopAndCancel` at shutdown. The elected leader alone inserts
+  scheduled runs (`services.DefaultJobSchedules`: `EveryMinute`, `DailyAt{3}`, aligned so any
+  instance computes the next run).
+- Entry layer: `controllers/retention_jobs.go` (`VaultRetentionWorker`, `AccountRetentionWorker`):
+  restores the correlation id (`httpx.WithCorrelationID`), logs start / completion / failure (the
+  only `info` entries), makes ONE call to `services.RetentionService.Run`, records the result
+  (`river.RecordOutput` + `JobUpdate` after every step), returns errors to River (retry). Admin
+  routes: `controllers/admin_jobs_controller.go` over `services.JobService`.
+- Identity and dedupe: the run id is the River job id; `services.RetentionArgs{trigger,
+  requestedBy, correlationId}`; every insertion (periodic or `RunNow`) carries
+  `UniqueOpts{ByState: available, pending, running, retryable, scheduled}` keyed on the kind only
+  — one run of a job at a time across instances; `RunNow` returns the existing run
+  (`alreadyRunning`). Descriptive names: `services.RunName`.
+- `services.DefaultRetentionService`: every step is a short transaction, safe to repeat; the result
+  (`JobResult`) accumulates across attempts from the row's metadata. Concurrency rules: expired
+  vaults `FOR UPDATE SKIP LOCKED` + re-check; stale uploads under `LockLiveVault` + re-check;
+  accounts: `GetUserByIDForUpdate` THEN `RetainedAccountStatus` in a separate statement (a single
+  locking statement with the permission subquery would not see a promotion that committed while it
+  waited — Go test). Constants: `StaleUploadAge` 24 h, `StagingFileAge` 24 h, attempts and idle
+  viewers 48 h, viewer streams 10 min, rate events 2 × the longest rate window.
+- Pause: `job_schedules.paused_at`, read by the periodic constructor (no insertion) and again by
+  the service for `trigger = schedule` (records `skipped`). Permission: `Global-ReadWrite` through
+  the `/admin` sub-router (deviation D-5). Draft 9 must add expired `oidc_states` to the vault job
+  and set `last_sign_in_at` on SSO sign-ins.
 
 ## Sharing (viewer side)
 
@@ -155,13 +184,16 @@ Read once in `internal/framework/config`. Secrets go through `SecretProvider`
   container in `TestMain`. `make test` wires Podman (`DOCKER_HOST`, Ryuk disabled) when a Podman
   machine runs.
 - Controllers are tested with fake services (`controllers/fakes_test.go`, `routerWith` in
-  `router_test.go`); services against the real database — the live fan-out with two `EventHub`s on
+  `router_test.go`), except `controllers/retention_jobs_db_test.go`: the real workers on two River
+  clients over one schema (Run now from two instances, one run per tick, pause, a run cut by a
+  stopping instance finished by the other); services against the real database — the live fan-out with two `EventHub`s on
   one schema (two instances).
 
 ## Statelessness
 
 Nothing that matters lives in process memory: no in-process cache, limiter or generated secret.
-Sessions, rate-limit events, the instance salt, vaults and their live-update `seq` are rows;
+Sessions, rate-limit events, the instance salt, vaults and their live-update `seq`, job runs,
+schedules' pause switches and River's leadership are rows;
 expiry and rate windows use the database clock so instances agree. Live updates travel through
 PostgreSQL `NOTIFY`, so a change on any instance reaches streams on every instance.
 The only per-process state is "this instance has finished migrating", which gates readiness, and

@@ -27,6 +27,11 @@ web app with an SPA fallback.
 | `DELETE /api/v1/admin/users/{id}` | Delete (or reject) an account, its sessions and its vaults; `409 LAST_ADMINISTRATOR`, `OWN_ACCOUNT` |
 | `POST /api/v1/admin/users/{id}/reset-password` | `{authKey, kdfSalt, kdfParams, wrappedAccountKey}` → `{user}`: must change its password, sessions revoked, vaults deleted; `409 OWN_ACCOUNT`, `ACCOUNT_PENDING`, `NOT_PASSWORD_ACCOUNT` |
 | `GET /api/v1/admin/settings`, `PUT /api/v1/admin/settings` | `{registration: {autoApprove}, limits: {textItemBytes, fileBytes, vaultBytes, itemsPerVault}, vault: {defaultLifetimeHours, maxLifetimeHours}, accounts: {retentionDays}}` — `PUT` replaces all; a value out of bounds → `400 VALIDATION_ERROR` naming it |
+| `GET /api/v1/admin/jobs` | `{jobs: [{key, schedule, enabled, pausedAt, nextRunAt, lastRun, activeRun, retentionDays}]}` — `vault-retention` (every minute) and `account-retention` (daily 03:00 UTC) |
+| `PUT /api/v1/admin/jobs/{key}` | `{enabled}` (plan's PATCH) → `{job}`: pauses or resumes the schedule on every instance; unknown key `404` |
+| `POST /api/v1/admin/jobs/{key}/run` | `202 {run, alreadyRunning}` — queues a run, or returns the one already waiting or running (never two, from any instances) |
+| `GET /api/v1/admin/job-runs?job=&skip=&take=` | Paged runs, newest first: `{id, job, name, trigger, requestedBy, status (queued\|running\|retrying\|succeeded\|skipped\|failed\|cancelled), attempt, createdAt, startedAt, finishedAt, retentionDays, removed: {…counts}, error}` |
+| `GET /api/v1/admin/job-runs/{id}` | `{run}`; not a retention run → `404` |
 | `GET /api/v1/vaults` | `Vault-Read`: `{vaults: [{id, encVaultId, encName, wrappedVkOwner, createdAt, expiresAt, maxExpiresAt, seq, itemCount, failedTotal, failedAck, rotationPending, autoRotatedAt}]}` — the caller's live vaults, newest first |
 | `POST /api/v1/vaults` | `Vault-Write`: `{tag, encVaultId, encName, wrappedVkOwner, shareSalt, verifier, wrappedVkShare, encPassword, expiresInHours?}` → `201 {vault}`; `409 TAG_TAKEN`; `422 LIFETIME_TOO_LONG` (`data.limit` hours) |
 | `GET /api/v1/vaults/{id}` | `{vault}` with `encPassword`, `pwEpoch`, counters, `viewers`, `bytes` and `items: [{id, type, position, rev, encPayload, state, bytes}]`; another person's or an expired vault = `404` |

@@ -41,6 +41,11 @@ var adminRoutes = []struct{ method, path, body string }{
 	{http.MethodPost, "/api/v1/admin/users/" + userID + "/reset-password", `{` + keyFields() + `}`},
 	{http.MethodGet, "/api/v1/admin/settings", ""},
 	{http.MethodPut, "/api/v1/admin/settings", settingsBody},
+	{http.MethodGet, "/api/v1/admin/jobs", ""},
+	{http.MethodPut, "/api/v1/admin/jobs/vault-retention", `{"enabled":false}`},
+	{http.MethodPost, "/api/v1/admin/jobs/vault-retention/run", ""},
+	{http.MethodGet, "/api/v1/admin/job-runs", ""},
+	{http.MethodGet, "/api/v1/admin/job-runs/7", ""},
 }
 
 func TestAdministration_EveryRouteNeedsGlobalReadWrite(t *testing.T) {

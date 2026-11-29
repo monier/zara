@@ -52,13 +52,22 @@ The runner's `stacks/e2e.md` applies in full; this file adds the repository's sp
   password change that keeps the keys). Register through the UI (`pages/AuthPage.ts`) when the
   account must be opened in the browser; `apiRegistration()` (random key material) only for
   server-side behaviour.
+- **Jobs helper.** `helpers/jobs.ts`: `JobsApi` (definitions, pause/resume, `runNow`, `waitRun`,
+  `waitIdle`, `runToEnd`, `withVaultJobPaused` — scenarios that count what a run removed pause the
+  vault job's schedule so no scheduled run takes their rows), time moved by stored timestamps only
+  (`expireVault`, `shiftVaultBack`, `setInactiveFor`), and two River rows written as River would:
+  `insertScheduledTick` (what the leader inserts at a tick, to show a paused job does nothing on
+  schedule) and `insertStrandedRun` (a run left "running" by a dead instance, which the leader's
+  rescuer hands to a live one within about 30 s). `pages/JobsPage.ts`. The `api-race` instance has
+  its own `BLOB_DIR` (`/data/blobs/race`) so its orphan sweep never sees the main schema's chunks.
 - **Grouping.** Each draft's scenarios sit under Allure epic `Scenarios`, feature = the draft's
   slice (`Foundation`, `Accounts`, `Administration`, `Vaults`, `Sharing`, `Files`, `Retention`,
   `Single sign-on`, `Resilience`), in `tests/<slice>/`. Numbering is continuous across the slice's
   spec files (`Foundation`: 01–04 `@ui`, 05–08 `@api`; `Accounts`: 01–07 `@ui`, 08–10 `@api`;
   `Administration`: 01–08 `@ui`, 09–10 `@api`, 11–13 `instance-wide`; `Vaults`: 01–07 `@ui`,
   08–14 `@api`, 15 `instance-wide`; `Sharing`: 01–13 `@ui`, 14–19 `@api`, 20–21 `instance-wide`;
-  `Files`: 01–07 and 14 `@ui`, 08–12 `@api`, 13 `instance-wide`). The artifact-storage contract sits under
+  `Files`: 01–07 and 14 `@ui`, 08–12 `@api`, 13 `instance-wide`; `Retention`: 01 `@ui`, 02–03
+  `@api`, 04–11 `instance-wide`). The artifact-storage contract sits under
   `Operations` › `Test artifacts`.
 - **Fixtures.** `fixtures/test.ts`: `snap` (step screenshot into the run folder), `api` / `newApi`
   (request contexts logging every call to `logs/api/`), `clientAddress`, `expectAccessible` (axe,

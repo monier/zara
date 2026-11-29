@@ -197,6 +197,7 @@ describe("App", () => {
       "/users",
     );
     expect(screen.getByRole("link", { name: "Settings" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Jobs" })).toHaveAttribute("href", "/jobs");
   });
 
   it("shows no administration link to a standard member", async () => {
@@ -205,6 +206,7 @@ describe("App", () => {
     expect(await screen.findByRole("heading", { name: "Vaults" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Users/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Settings" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Jobs" })).not.toBeInTheDocument();
   });
 
   it("asks to sign in again when the account key is missing on this device", async () => {

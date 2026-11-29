@@ -20,6 +20,8 @@ type RouterDeps struct {
 	AdminUsers *AdminUsersController
 	// AdminSettings serves the instance settings (plan section 9.1).
 	AdminSettings *AdminSettingsController
+	// AdminJobs serves the retention jobs' administration (plan sections 5 and 9.2).
+	AdminJobs *AdminJobsController
 	// Vaults serves the owner routes and the owner stream (plan sections 5 and 7).
 	Vaults *VaultsController
 	// Share serves the viewer routes and the viewer stream (plan sections 5, 6.2 and 7).
@@ -113,6 +115,9 @@ func NewRouter(deps RouterDeps) http.Handler {
 					admin.Use(deps.Auth.RequirePermission(services.PermissionGlobalReadWrite))
 					admin.Get("/users", deps.AdminUsers.List)
 					admin.Get("/settings", deps.AdminSettings.Get)
+					admin.Get("/jobs", deps.AdminJobs.List)
+					admin.Get("/job-runs", deps.AdminJobs.Runs)
+					admin.Get("/job-runs/{id}", deps.AdminJobs.Run)
 					admin.Group(func(writes chi.Router) {
 						writes.Use(httpx.RequireCSRFHeader)
 						writes.Post("/users", deps.AdminUsers.Create)
@@ -121,6 +126,8 @@ func NewRouter(deps RouterDeps) http.Handler {
 						writes.Post("/users/{id}/approve", deps.AdminUsers.Approve)
 						writes.Post("/users/{id}/reset-password", deps.AdminUsers.ResetPassword)
 						writes.Put("/settings", deps.AdminSettings.Put)
+						writes.Put("/jobs/{key}", deps.AdminJobs.SetEnabled)
+						writes.Post("/jobs/{key}/run", deps.AdminJobs.RunNow)
 					})
 				})
 			})

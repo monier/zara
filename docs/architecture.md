@@ -144,6 +144,33 @@ graph TD
   a reverse proxy in front must allow that body size. In Compose, the `blobs` volume is shared by
   every API instance; the idle `blobs-init` (busybox) service gives it to the API's non-root user
   first.
-- Planned (later drafts): River periodic retention jobs (they will also remove uploads unfinished
-  for 24 h and chunk directories without a vault); an `oidc-simulator` app (port 5601) for single
-  sign-on in development and e2e.
+- Retention jobs (plan section 9.2): River periodic jobs, durable in PostgreSQL. Every API
+  instance runs a River client (started once its migrations are applied) that works the queue
+  `retention`; River's elected leader alone inserts the scheduled runs — `vault-retention` at the
+  start of every minute, `account-retention` daily at 03:00 UTC — and each insertion carries the
+  dedupe rule (the job kind, over the waiting, running and retrying states), so a tick or a "Run
+  now" never starts a second run while one is under way, whatever the number of instances. A run
+  is a River job row (its id is the run id); the worker (`controllers/retention_jobs.go`) makes one
+  call to `services.RetentionService`, which works in short transactions and writes the run's
+  result (descriptive name, retention period, counts removed) to the row after every committed
+  step. A run cut by a stop is retried by any instance (River records the error and retries; one
+  left running by an instance that died is rescued after 15 minutes) and continues the count.
+  The vault job deletes expired vaults batch by batch (`FOR UPDATE SKIP LOCKED`, condition
+  re-checked on the locked row: an owner extending the expiry at that moment wins), announcing
+  `vault.gone` in the same transaction and removing chunks after the commit; then uploads with no
+  chunk for 24 h (as an owner's delete: vault lock, total lowered, `item.deleted`), chunk folders
+  with no vault row, staging files older than a day, and expired sessions, viewer sessions, old
+  viewer attempts, stale "viewing now" rows, idle viewer ids and old rate events. The account job
+  deletes accounts whose last sign-in (or creation) is older than `accounts.retentionDays`, and
+  registrations pending as long, through the administrator's delete path (vaults first, with
+  `vault.gone`; chunks after the commit) — never an account whose role grants `Global-ReadWrite`,
+  re-checked after locking the row so a promotion or a sign-in in the meantime wins. Pausing a job
+  (`job_schedules`) stops its scheduled runs on every instance; "Run now" still runs it, and
+  request-time checks keep an expired vault unreachable meanwhile. Administration:
+  `GET /admin/jobs`, `PUT /admin/jobs/{key}` (`enabled`), `POST /admin/jobs/{key}/run` (202, the
+  run or the one already under way), `GET /admin/job-runs`, `GET /admin/job-runs/{id}` —
+  `Global-ReadWrite` only (deviation D-5); the Jobs page polls them. A `BLOB_DIR` belongs to exactly
+  one database schema (the orphan sweep compares folders with that schema's vaults): the e2e
+  `api-race` instance uses its own `BLOB_DIR` inside the shared volume.
+- Planned (later drafts): an `oidc-simulator` app (port 5601) for single sign-on in development
+  and e2e.

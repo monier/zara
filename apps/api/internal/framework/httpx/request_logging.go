@@ -32,6 +32,15 @@ func CorrelationID(ctx context.Context) string {
 	return id
 }
 
+// WithCorrelationID returns ctx carrying id (a valid one only), so work started by a request — a
+// background job — logs under the same correlation id.
+func WithCorrelationID(ctx context.Context, id string) context.Context {
+	if !correlationPattern.MatchString(id) {
+		return ctx
+	}
+	return context.WithValue(ctx, correlationKey{}, id)
+}
+
 type statusRecorder struct {
 	http.ResponseWriter
 	status int

@@ -57,6 +57,7 @@ func routerWithShares(out services.HealthOutputs, accounts *fakeAccounts, sessio
 		Account:       NewAuthController(accounts, v, httpx.NewClientAddressResolver("", nil), logger),
 		AdminUsers:    NewAdminUsersController(users, v, logger),
 		AdminSettings: NewAdminSettingsController(settings, v, logger),
+		AdminJobs:     NewAdminJobsController(&fakeJobs{}, v, logger),
 		Vaults:        NewVaultsController(vaults, settings, services.NewEventHub(nil, "test", logger), v, logger).WithFiles(&fakeFiles{vaults: vaults}),
 		Share:         NewShareController(shares, services.NewEventHub(nil, "test", logger), testHasher, httpx.NewClientAddressResolver("", nil), v, logger).WithFiles(&fakeFiles{vaults: vaults}),
 		WebApp:        webApp,

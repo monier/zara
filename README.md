@@ -17,8 +17,10 @@ download. Everything is encrypted in the browser — the server stores and relay
 > owner is warned above 10, the password rotates automatically after 20 and manually in one click;
 > files up to 2 GiB — encrypted in the browser in 4 MiB chunks, uploaded three at a time and
 > resumable after a reload, a browser restart or an API restart, visible to the viewer live and
-> downloadable as soon as they are complete, every chunk verified on the way down.
-> Retention and single sign-on arrive in the next steps.
+> downloadable as soon as they are complete, every chunk verified on the way down; retention —
+> expired vaults are deleted every minute (rows, chunks, and open pages told at once), accounts not
+> signed in for 90 days (never a SuperAdmin) daily, with a Jobs page for SuperAdmins (schedule,
+> pause, Run now, run history). Single sign-on arrives in the next step.
 
 ---
 
