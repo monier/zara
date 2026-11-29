@@ -4,7 +4,10 @@ The Zara single-page app: React 19, TypeScript (strict), Vite and Tailwind CSS. 
 register (`/signin`, `/register`), "Waiting for approval" (`/pending`), the forced password change
 (`/change-password`), the vault list (`/`) and the owner's vault page (`/vaults/<id>`, a lazily
 loaded chunk with the Tiptap editor, live through the owner stream), and for `Global-ReadWrite` the
-Users (`/users`) and Settings (`/settings`) pages. The viewer app (`/v`) is still the bare shell.
+Users (`/users`) and Settings (`/settings`) pages. The viewer app (`/v`, its own lazy chunk) opens a
+shared vault from the link's fragment or a typed vault ID, shows the password gate with the server's
+attempt state, and the read-only vault live; the owner's vault page rotates the password in one
+click (or by itself after 20 failures) and shows viewers, counters and warnings.
 
 ## Run
 

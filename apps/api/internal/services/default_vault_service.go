@@ -44,6 +44,7 @@ func (s *DefaultVaultService) List(ctx context.Context, owner pgtype.UUID) ([]Va
 			ID: uuidString(r.ID), EncVaultID: r.EncVaultID, EncName: r.EncName, WrappedVKOwner: r.WrappedVkOwner,
 			CreatedAt: r.CreatedAt.Time, ExpiresAt: r.ExpiresAt.Time, MaxExpiresAt: r.MaxExpiresAt.Time,
 			Seq: r.Seq, ItemCount: r.ItemCount, FailedTotal: r.FailedTotal, FailedAck: r.FailedAck,
+			RotationPending: r.RotationPending, AutoRotatedAt: optionalTime(r.AutoRotatedAt),
 		})
 	}
 	return out, nil
@@ -101,7 +102,11 @@ func (s *DefaultVaultService) Get(ctx context.Context, owner, id pgtype.UUID) (V
 	if err != nil {
 		return VaultDetail{}, fmt.Errorf("read items: %w", err)
 	}
-	return detail(row, items), nil
+	out := detail(row, items)
+	if out.Viewers, err = countViewers(ctx, q, id); err != nil {
+		return VaultDetail{}, err
+	}
+	return out, nil
 }
 
 // Update implements VaultService.
@@ -399,9 +404,10 @@ func detail(v db.Vault, items []db.VaultItem) VaultDetail {
 			ID: uuidString(v.ID), EncVaultID: v.EncVaultID, EncName: v.EncName, WrappedVKOwner: v.WrappedVkOwner,
 			CreatedAt: v.CreatedAt.Time, ExpiresAt: v.ExpiresAt.Time, MaxExpiresAt: v.MaxExpiresAt.Time,
 			Seq: v.Seq, ItemCount: int64(len(items)), FailedTotal: v.FailedTotal, FailedAck: v.FailedAck,
+			RotationPending: v.RotationPending, AutoRotatedAt: optionalTime(v.AutoRotatedAt),
 		},
 		EncPassword: v.EncPassword, PwEpoch: v.PwEpoch, FailedOnEpoch: v.FailedOnEpoch,
-		RotationPending: v.RotationPending, Bytes: v.Bytes, Items: make([]VaultItem, 0, len(items)),
+		Bytes: v.Bytes, Items: make([]VaultItem, 0, len(items)),
 	}
 	for _, item := range items {
 		out.Items = append(out.Items, toItem(item))

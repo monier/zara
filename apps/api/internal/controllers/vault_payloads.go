@@ -30,6 +30,22 @@ type CreateVaultRequest struct {
 	ExpiresInHours *int64 `json:"expiresInHours,omitempty" validate:"omitempty,min=1"`
 }
 
+// RotateRequest is the body of POST /api/v1/vaults/{id}/rotate: the share material of a new
+// password generation, computed in the owner's browser (plan section 3.2).
+type RotateRequest struct {
+	// PwEpoch is the generation being replaced; a newer one answers 409 ROTATION_CONFLICT.
+	PwEpoch        int32  `json:"pwEpoch" validate:"required,min=1"`
+	ShareSalt      string `json:"shareSalt" validate:"required,b64url=16"`
+	Verifier       string `json:"verifier" validate:"required,b64url=32"`
+	WrappedVKShare string `json:"wrappedVkShare" validate:"required,b64url=60"`
+	EncPassword    string `json:"encPassword" validate:"required,sealed=256"`
+}
+
+// AckRequest is the body of POST /api/v1/vaults/{id}/ack: what the owner dismisses.
+type AckRequest struct {
+	Kind string `json:"kind" validate:"required,oneof=attempts autoRotation"`
+}
+
 // UpdateVaultRequest is the body of PUT /api/v1/vaults/{id}: every mutable field (plan section 5's
 // PATCH, mapped to PUT).
 type UpdateVaultRequest struct {
@@ -72,17 +88,21 @@ type VaultSummaryPayload struct {
 	ItemCount      int64  `json:"itemCount"`
 	FailedTotal    int32  `json:"failedTotal"`
 	FailedAck      int32  `json:"failedAck"`
+	// RotationPending: the owner's browser must rotate the password (20 failures on it).
+	RotationPending bool `json:"rotationPending"`
+	// AutoRotatedAt is set after an automatic rotation until the owner acknowledges it.
+	AutoRotatedAt *string `json:"autoRotatedAt"`
 }
 
 // VaultDetailPayload is one vault with its items.
 type VaultDetailPayload struct {
 	VaultSummaryPayload
-	EncPassword     string        `json:"encPassword"`
-	PwEpoch         int32         `json:"pwEpoch"`
-	FailedOnEpoch   int32         `json:"failedOnEpoch"`
-	RotationPending bool          `json:"rotationPending"`
-	Bytes           int64         `json:"bytes"`
-	Items           []ItemPayload `json:"items"`
+	EncPassword   string        `json:"encPassword"`
+	PwEpoch       int32         `json:"pwEpoch"`
+	FailedOnEpoch int32         `json:"failedOnEpoch"`
+	Viewers       int32         `json:"viewers"`
+	Bytes         int64         `json:"bytes"`
+	Items         []ItemPayload `json:"items"`
 }
 
 // ItemPayload is one item.
@@ -130,7 +150,16 @@ func toVaultSummaryPayload(v services.VaultSummary) VaultSummaryPayload {
 		WrappedVKOwner: validation.EncodeBase64URL(v.WrappedVKOwner), CreatedAt: formatTime(v.CreatedAt),
 		ExpiresAt: formatTime(v.ExpiresAt), MaxExpiresAt: formatTime(v.MaxExpiresAt), Seq: v.Seq,
 		ItemCount: v.ItemCount, FailedTotal: v.FailedTotal, FailedAck: v.FailedAck,
+		RotationPending: v.RotationPending, AutoRotatedAt: optionalTimeText(v.AutoRotatedAt),
 	}
+}
+
+func optionalTimeText(t *time.Time) *string {
+	if t == nil {
+		return nil
+	}
+	s := formatTime(*t)
+	return &s
 }
 
 func toVaultDetailPayload(v services.VaultDetail) VaultDetailPayload {
@@ -141,7 +170,7 @@ func toVaultDetailPayload(v services.VaultDetail) VaultDetailPayload {
 	return VaultDetailPayload{
 		VaultSummaryPayload: toVaultSummaryPayload(v.VaultSummary),
 		EncPassword:         validation.EncodeBase64URL(v.EncPassword),
-		PwEpoch:             v.PwEpoch, FailedOnEpoch: v.FailedOnEpoch, RotationPending: v.RotationPending,
+		PwEpoch:             v.PwEpoch, FailedOnEpoch: v.FailedOnEpoch, Viewers: v.Viewers,
 		Bytes: v.Bytes, Items: items,
 	}
 }

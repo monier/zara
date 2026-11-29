@@ -38,6 +38,9 @@ type Config struct {
 	// TrustedProxies lists the peer networks whose TrustedProxyHeader is believed. The header of
 	// any other peer is ignored.
 	TrustedProxies []netip.Prefix
+	// TestClock (ZARA_E2E_TEST_CLOCK=enabled) lets the e2e suite move the share-password clock
+	// forward through the database. e2e Compose only: the image and the dev stack never set it.
+	TestClock bool
 }
 
 // ErrInvalidConfig wraps every configuration error.
@@ -98,7 +101,17 @@ func Load(ctx context.Context, lookup LookupFunc) (Config, error) {
 		return Config{}, fmt.Errorf("%w: TRUSTED_PROXY_HEADER needs TRUSTED_PROXY_CIDRS (the proxies allowed to set it)", ErrInvalidConfig)
 	}
 
+	testClock := false
+	switch get("ZARA_E2E_TEST_CLOCK", "") {
+	case "":
+	case "enabled":
+		testClock = true
+	default:
+		return Config{}, fmt.Errorf("%w: ZARA_E2E_TEST_CLOCK must be empty or \"enabled\"", ErrInvalidConfig)
+	}
+
 	return Config{
+		TestClock:          testClock,
 		Port:               port,
 		AppSecret:          appSecret,
 		DatabaseURL:        databaseURL,

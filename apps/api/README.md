@@ -27,9 +27,9 @@ web app with an SPA fallback.
 | `DELETE /api/v1/admin/users/{id}` | Delete (or reject) an account, its sessions and its vaults; `409 LAST_ADMINISTRATOR`, `OWN_ACCOUNT` |
 | `POST /api/v1/admin/users/{id}/reset-password` | `{authKey, kdfSalt, kdfParams, wrappedAccountKey}` → `{user}`: must change its password, sessions revoked, vaults deleted; `409 OWN_ACCOUNT`, `ACCOUNT_PENDING`, `NOT_PASSWORD_ACCOUNT` |
 | `GET /api/v1/admin/settings`, `PUT /api/v1/admin/settings` | `{registration: {autoApprove}, limits: {textItemBytes, fileBytes, vaultBytes, itemsPerVault}, vault: {defaultLifetimeHours, maxLifetimeHours}, accounts: {retentionDays}}` — `PUT` replaces all; a value out of bounds → `400 VALIDATION_ERROR` naming it |
-| `GET /api/v1/vaults` | `Vault-Read`: `{vaults: [{id, encVaultId, encName, wrappedVkOwner, createdAt, expiresAt, maxExpiresAt, seq, itemCount, failedTotal, failedAck}]}` — the caller's live vaults, newest first |
+| `GET /api/v1/vaults` | `Vault-Read`: `{vaults: [{id, encVaultId, encName, wrappedVkOwner, createdAt, expiresAt, maxExpiresAt, seq, itemCount, failedTotal, failedAck, rotationPending, autoRotatedAt}]}` — the caller's live vaults, newest first |
 | `POST /api/v1/vaults` | `Vault-Write`: `{tag, encVaultId, encName, wrappedVkOwner, shareSalt, verifier, wrappedVkShare, encPassword, expiresInHours?}` → `201 {vault}`; `409 TAG_TAKEN`; `422 LIFETIME_TOO_LONG` (`data.limit` hours) |
-| `GET /api/v1/vaults/{id}` | `{vault}` with `encPassword`, `pwEpoch`, counters, `bytes` and `items: [{id, type, position, rev, encPayload, state, bytes}]`; another person's or an expired vault = `404` |
+| `GET /api/v1/vaults/{id}` | `{vault}` with `encPassword`, `pwEpoch`, counters, `viewers`, `bytes` and `items: [{id, type, position, rev, encPayload, state, bytes}]`; another person's or an expired vault = `404` |
 | `PUT /api/v1/vaults/{id}` | `{encName, expiresAt}` (plan's PATCH) → `{vault}`; `422 EXPIRY_IN_PAST`, `LIFETIME_TOO_LONG` past `maxExpiresAt` |
 | `DELETE /api/v1/vaults/{id}` | Deletes the vault and its items now |
 | `GET /api/v1/vaults/{id}/items/{itemId}` | `{item}` — what a live client fetches when an event names it |
@@ -37,7 +37,13 @@ web app with an SPA fallback.
 | `PUT /api/v1/vaults/{id}/items/{itemId}` | `{baseRev, encPayload}` → `{item, seq}` at `baseRev + 1`; `409 REVISION_CONFLICT` |
 | `DELETE /api/v1/vaults/{id}/items/{itemId}` | → `{seq}` |
 | `PUT /api/v1/vaults/{id}/items/order` | `{itemIds}` (every item once) → `{seq}`; `409 ITEM_ORDER_MISMATCH` |
-| `GET /api/v1/vaults/{id}/events` | Server-sent events: `hello {seq}` first, then `item.upserted`, `item.deleted`, `items.reordered`, `vault.updated`, `vault.gone`, `sync`; each `id: <seq>`, `data: {vaultId, seq, type, itemId?}` — never content |
+| `POST /api/v1/vaults/{id}/rotate` | `Vault-Write`: `{pwEpoch, shareSalt, verifier, wrappedVkShare, encPassword}` (computed in the owner's browser) → `{vault}`: `pw_epoch + 1`, `failed_on_epoch = 0`, pending rotation cleared (`autoRotatedAt` set if it was pending), every viewer session revoked, `share.rotated`; `409 ROTATION_CONFLICT` when `pwEpoch` is not current |
+| `POST /api/v1/vaults/{id}/ack` | `Vault-Write`: `{kind: attempts\|autoRotation}` → `{vault}` — dismisses the more-than-10 warning (`failed_ack = failed_total`) or the "changed automatically" notice |
+| `GET /api/v1/vaults/{id}/events` | Server-sent events: `hello {seq}` first, then `item.upserted`, `item.deleted`, `items.reordered`, `vault.updated`, `share.rotated`, `vault.gone`, `sync`; each `id: <seq>`, `data: {vaultId, seq, type, itemId?}` — never content. Owner-only `attempts.changed`, `rotation.required`, `viewers.changed` carry the current seq (not bumped) and `share: {viewers, failedTotal, failedAck, failedOnEpoch, pwEpoch, rotationPending, autoRotatedAt?}` |
+| `POST /api/v1/share/{tag}/hello` | No account: issues the `zara_viewer` cookie if absent → `{shareSalt, pwEpoch, paused, attemptsLeft, retryAt, retryInSeconds, lockedUntil, lockedForSeconds}`; unknown, expired and deleted tags → the same `404` (counted per address) |
+| `POST /api/v1/share/{tag}/unlock` | `{pwEpoch, verifier}` → `{wrappedVkShare, shareSalt, pwEpoch}` + `zara_share` cookie (`Path=/api/v1/share/<tag>`); `401 WRONG_PASSWORD` (counted; wrong epoch and malformed verifier alike), `429 SHARE_WAIT` / `SHARE_LOCKED` (not counted), `409 SHARE_PAUSED` (rotation pending), `400 VIEWER_REQUIRED` — attempt answers carry the state in `data` |
+| `GET /api/v1/share/{tag}`, `GET /api/v1/share/{tag}/items/{itemId}` | Viewer session: `{vault: {encName, expiresAt, seq, pwEpoch, items}}` / `{item}`; `401` without a valid session |
+| `GET /api/v1/share/{tag}/events` | Viewer stream: the owner stream's frames minus owner-only events; ends with `share.rotated` (rotation, session revoked) or `vault.gone`; counted in "Viewing now" while open |
 | any other `/api/*` | `404 NOT_FOUND` envelope (`405 METHOD_NOT_ALLOWED` for a wrong method) |
 | everything else | the web app: a file from `WEB_DIR`, or `index.html` |
 

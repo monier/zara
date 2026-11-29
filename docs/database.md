@@ -16,8 +16,12 @@ tables are owned by those libraries and keep their own shape (no audit columns).
 | `sessions` | Server sessions: keyed hash (HMAC under `APP_SECRET`) of the cookie token, expiry 7 days sliding (refreshed at most once a minute) | Deleting a row ends the session on every instance |
 | `rate_events` | `kind` (`register`, `sign-in-failure`, `prelogin`), keyed hash of the client address, time | Counted over a sliding window under an advisory lock per key; the address itself is never stored |
 | `settings` | `instance.salt` (32 random bytes, base64url, created once by migration `00003`); the UI-managed keys of plan section 9.1, seeded with their defaults by migration `00004`: `registration.autoApprove` (`false`), `limits.textItemBytes` (4 MiB, 1–16 MiB), `limits.fileBytes` (2 GiB, 1 MiB–2 GiB), `limits.vaultBytes` (10 GiB, 1 MiB–100 GiB), `limits.itemsPerVault` (100, 1–1000), `vault.defaultLifetimeHours` (5, 1 to the maximum), `vault.maxLifetimeHours` (168, 1–168), `accounts.retentionDays` (90, 30–365) | Values are JSON scalars, sizes in bytes. Read only through `services.SettingsService.Settings` (no cache; a missing key reads as its default, an out-of-bounds row is clamped, so 168 hours is a ceiling whatever a row says); written only by `PUT /admin/settings` after `Settings.Validate`. Re-running migrations never resets a chosen value. `instance.salt` is not an administration setting |
-| `vaults` | One vault (migration `00005`): `owner_id` (→ `users`, cascade), `tag` (16 bytes, unique — HKDF of the Argon2id of the vault ID; the server finds a vault by it, never by the ID), `enc_vault_id`, `enc_name`, `enc_password` (the owner's copies, AES-GCM under the vault key), `wrapped_vk_owner` (vault key under the account key), the share material of the current password generation (`pw_epoch`, `share_salt`, `verifier_hash` = SHA-256 of the verifier, `wrapped_vk_share`), the attempt counters (`failed_total`, `failed_ack`, `failed_on_epoch`, `rotation_pending`, `auto_rotated_at` — used by the viewer side), `expires_at`, `max_expires_at`, `seq`, `bytes` | Ciphertext, wrapped keys and hashes only. `expires_at <= max_expires_at <= created_at + 168 h` (checks). `max_expires_at` = creation + `vault.maxLifetimeHours` at creation time, so lowering the setting never touches an existing vault. `seq` is the live-update sequence: +1 on every change, in the transaction that issues the `NOTIFY`. `bytes` = the ciphertext total of the items. Every owner query filters `owner_id` and `expires_at > now()`: an expired vault is absent everywhere |
+| `vaults` | One vault (migration `00005`): `owner_id` (→ `users`, cascade), `tag` (16 bytes, unique — HKDF of the Argon2id of the vault ID; the server finds a vault by it, never by the ID), `enc_vault_id`, `enc_name`, `enc_password` (the owner's copies, AES-GCM under the vault key), `wrapped_vk_owner` (vault key under the account key), the share material of the current password generation (`pw_epoch`, `share_salt`, `verifier_hash` = SHA-256 of the verifier, `wrapped_vk_share`), the attempt counters (`failed_total`, `failed_ack` — the owner is warned while `failed_total − failed_ack > 10`; `failed_on_epoch` — at 20 the server sets `rotation_pending`, refuses attempts and revokes viewer sessions until the owner's browser rotates; `auto_rotated_at` — set by the rotation that cleared a pending one, until the owner dismisses the notice), `expires_at`, `max_expires_at`, `seq`, `bytes` | Ciphertext, wrapped keys and hashes only. `expires_at <= max_expires_at <= created_at + 168 h` (checks). `max_expires_at` = creation + `vault.maxLifetimeHours` at creation time, so lowering the setting never touches an existing vault. `seq` is the live-update sequence: +1 on every change, in the transaction that issues the `NOTIFY`. `bytes` = the ciphertext total of the items. Every owner query filters `owner_id` and `expires_at > now()`: an expired vault is absent everywhere |
 | `vault_items` | One item: `vault_id` (→ `vaults`, cascade), `type` (`text` \| `file`), `position`, `rev` (optimistic revision; the ciphertext's AAD binds vault ID ‖ item id ‖ rev), `enc_payload` (text: AES-GCM of the Tiptap JSON; file: the manifest), `bytes`; file-only `state`, `chunk_count`, `chunks_received` | The item id is chosen by the browser (its ciphertext is bound to it). Text limits (`limits.textItemBytes`, `limits.itemsPerVault`, `limits.vaultBytes`) are checked with the vault row locked, so concurrent writes on any instance cannot pass them together |
+| `viewers` | One viewer without an account (migration `00006`): a random id issued by the server on the first `hello`, kept in the signed `zara_viewer` cookie (400 days), `first_seen_at` | No address, no name. Issuing is limited per client address (`viewer-issue`, 30/hour) |
+| `viewer_attempts` | One password attempt: `vault_id` (cascade), `viewer_id` (cascade), `pw_epoch`, `succeeded`, `attempted_at` (the share clock) | Only failures count (partial index on failures). Per viewer and vault: 3 failures in a rolling 24 h, 30 s after each; decided under the vault's row lock (`LockShareVault`), so concurrent guesses on any instance never pass a limit. Never reset by a rotation |
+| `viewer_sessions` | A viewer session after a correct verifier: `vault_id`, `viewer_id`, `pw_epoch`, `token_hash` (keyed hash of the `zara_share` cookie token), `expires_at` (= the vault's `max_expires_at`) | Valid only while the vault lives and `pw_epoch` is the vault's current one. Every rotation, manual or automatic, deletes the vault's rows |
+| `viewer_streams` | One open viewer stream: `vault_id`, `session_id` (→ `viewer_sessions`, cascade), `seen_at` (refreshed every 20 s by the instance holding the stream) | "Viewing now" = rows seen in the last 50 s, so the count is right across instances and a crashed instance's streams drop out by themselves |
 
 The "first account becomes SuperAdmin" decision runs in one transaction under the advisory lock
 `7361001`, so simultaneous first registrations on any number of instances yield one SuperAdmin.
@@ -31,7 +35,12 @@ nothing wrapped under the old account key can be opened again (plan assumption A
 
 Live updates use the NOTIFY channel `<DB_SCHEMA>.vault_events` (payload `{vaultId, seq, type,
 itemId?}`), delivered on commit to every instance's listener; nothing about them is stored beyond
-`vaults.seq`.
+`vaults.seq`. A rotation bumps `seq` (`share.rotated`); the owner-only events `attempts.changed`,
+`rotation.required` and `viewers.changed` carry the current `seq` without bumping it.
+
+The share-password clock (30-second wait, 24-hour window) is the database clock. In the e2e stack
+only (`ZARA_E2E_TEST_CLOCK=enabled`), it is the database clock plus the `settings` row
+`test.clockOffsetSeconds` the suite writes; no other environment reads that row.
 
 ```mermaid
 erDiagram
@@ -196,6 +205,32 @@ erDiagram
         timestamptz updated_at
         text updated_by
     }
+    viewers {
+        uuid id PK
+        timestamptz first_seen_at
+    }
+    viewer_attempts {
+        uuid id PK
+        uuid vault_id FK
+        uuid viewer_id FK
+        integer pw_epoch
+        boolean succeeded
+        timestamptz attempted_at
+    }
+    viewer_sessions {
+        uuid id PK
+        uuid vault_id FK
+        uuid viewer_id FK
+        integer pw_epoch
+        bytea token_hash UK
+        timestamptz expires_at
+    }
+    viewer_streams {
+        uuid id PK
+        uuid vault_id FK
+        uuid session_id FK
+        timestamptz seen_at
+    }
     river_queue ||--o{ river_job : "queue name"
     roles ||--o{ role_permissions : "grants"
     permissions ||--o{ role_permissions : "granted by"
@@ -203,4 +238,9 @@ erDiagram
     users ||--o{ sessions : "signed in"
     users ||--o{ vaults : "owns"
     vaults ||--o{ vault_items : "holds"
+    vaults ||--o{ viewer_attempts : "attempted on"
+    viewers ||--o{ viewer_attempts : "made"
+    vaults ||--o{ viewer_sessions : "opened"
+    viewers ||--o{ viewer_sessions : "holds"
+    viewer_sessions ||--o{ viewer_streams : "streams"
 ```

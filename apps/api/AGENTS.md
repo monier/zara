@@ -31,6 +31,7 @@ Read once in `internal/framework/config`. Secrets go through `SecretProvider`
 | `LOG_LEVEL` | no (`info`) | `verbose`, `debug`, `info`, `warning`, `error` |
 | `TRUSTED_PROXY_HEADER` | no (empty) | Header carrying the client address set by a reverse proxy (e.g. `X-Forwarded-For`); empty = the connection peer is the client |
 | `TRUSTED_PROXY_CIDRS` | with the header | Comma-separated networks of the proxies allowed to set it; the header of any other peer is ignored |
+| `ZARA_E2E_TEST_CLOCK` | no (empty) | `enabled` only in `infra/local/docker-compose.e2e.yaml`: the share-password clock adds the `settings` row `test.clockOffsetSeconds`. Any other value refuses to start; the image and the dev stack never set it |
 
 ## Database
 
@@ -99,6 +100,29 @@ Read once in `internal/framework/config`. Secrets go through `SecretProvider`
   `StreamCheckInterval` (20 s). The only per-process state is the set of open streams.
 - Item bodies may carry up to `MaxItemBody` (16 MiB of ciphertext, base64url); every other body
   keeps the 16 KiB cap of `httpx.DecodeJSON`.
+
+## Sharing (viewer side)
+
+- `services.ShareService` (`DefaultShareService`): the viewer routes `/api/v1/share/{tag}/…`
+  (`ShareController`), mounted outside the session group — no account. A vault is found by its
+  tag only; unknown, expired and deleted tags answer the same `404` and are counted per address
+  (`ShareMissRule`). Hello issues the viewer identifier (signed `zara_viewer` cookie, `Path=/api/v1/share`,
+  400 days; row in `viewers`). Unlock runs the plan 6.2 rules in ONE transaction holding the vault's
+  row lock (`LockShareVault`): refused-not-counted (`SHARE_PAUSED`, `SHARE_LOCKED`, `SHARE_WAIT`)
+  before any compare; then a constant-time compare of SHA-256(verifier), epoch and length — one
+  answer (`401 WRONG_PASSWORD`) for all three; a failure bumps `failed_total`/`failed_on_epoch`,
+  and at `AutoRotateFailures` (20) sets `rotation_pending`, deletes viewer sessions and notifies
+  `rotation.required`. Success inserts a `viewer_sessions` row bound to `pw_epoch` and sets the
+  `zara_share` cookie with `Path=/api/v1/share/<tag>`.
+- The share clock is injected (`services.ShareClock`): `DatabaseClock` in production,
+  `TestOffsetClock` only when `config.TestClock` is on (e2e), `ManualClock` in Go tests. Expiry and
+  rate limits keep the plain database clock.
+- Owner side: `VaultService.Rotate` (checks `BasePwEpoch`, `409 ROTATION_CONFLICT`), `Ack`
+  (`attempts` | `autoRotation`), `ShareCounters` (for the owner stream). Owner-only events
+  (`services.OwnerOnlyEvent`) never bump `seq`; the owner stream enriches them with the counters;
+  the viewer stream never forwards them and ends on `share.rotated` / `vault.gone`.
+- The request log and the recoverer log `httpx.LogPath(r)`, which replaces the tag of a viewer
+  route with `{tag}`.
 
 ## Tests
 

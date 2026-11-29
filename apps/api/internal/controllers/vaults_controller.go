@@ -241,6 +241,48 @@ func (c *VaultsController) ReorderItems(w http.ResponseWriter, r *http.Request) 
 	httpx.Success(w, http.StatusOK, SeqResponse{Seq: seq})
 }
 
+// Rotate answers POST /api/v1/vaults/{id}/rotate: a new password generation, one click.
+func (c *VaultsController) Rotate(w http.ResponseWriter, r *http.Request) {
+	principal, _ := principalFrom(r.Context())
+	id, ok := pathUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	var req RotateRequest
+	if !decodeBody(w, r, &req) || !validateBody(w, c.validator, &req) {
+		return
+	}
+	out, err := c.vaults.Rotate(r.Context(), services.RotateInputs{
+		Owner: principal.UserID, ID: id, BasePwEpoch: req.PwEpoch, ShareSalt: mustBytes(req.ShareSalt),
+		Verifier: mustBytes(req.Verifier), WrappedVKShare: mustBytes(req.WrappedVKShare), EncPassword: mustBytes(req.EncPassword),
+	})
+	if err != nil {
+		c.fail(w, r, err)
+		return
+	}
+	httpx.Success(w, http.StatusOK, VaultResponse{Vault: toVaultDetailPayload(out)})
+}
+
+// Ack answers POST /api/v1/vaults/{id}/ack: dismiss the failed-attempts warning or the automatic
+// rotation notice.
+func (c *VaultsController) Ack(w http.ResponseWriter, r *http.Request) {
+	principal, _ := principalFrom(r.Context())
+	id, ok := pathUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	var req AckRequest
+	if !decodeBody(w, r, &req) || !validateBody(w, c.validator, &req) {
+		return
+	}
+	out, err := c.vaults.Ack(r.Context(), principal.UserID, id, req.Kind)
+	if err != nil {
+		c.fail(w, r, err)
+		return
+	}
+	httpx.Success(w, http.StatusOK, VaultResponse{Vault: toVaultDetailPayload(out)})
+}
+
 // decodeItem reads an item body under MaxItemBody; a larger body is a text over the limit.
 func (c *VaultsController) decodeItem(w http.ResponseWriter, r *http.Request, dst any) bool {
 	err := httpx.DecodeJSONLimit(w, r, dst, MaxItemBody)
@@ -276,6 +318,8 @@ func (c *VaultsController) fail(w http.ResponseWriter, r *http.Request, err erro
 		httpx.Failure(w, http.StatusConflict, CodeRevisionConflict, "This item changed meanwhile.")
 	case errors.Is(err, services.ErrItemOrderMismatch):
 		httpx.Failure(w, http.StatusConflict, CodeItemOrderMismatch, "The order must list every item of the vault once.")
+	case errors.Is(err, services.ErrRotationConflict):
+		httpx.Failure(w, http.StatusConflict, CodeRotationConflict, "The password was changed meanwhile.")
 	case errors.Is(err, services.ErrExpiryInPast):
 		httpx.Failure(w, http.StatusUnprocessableEntity, CodeExpiryInPast, "The expiry must be in the future.")
 	default:

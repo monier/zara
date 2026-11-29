@@ -69,8 +69,21 @@ func (c *VaultsController) Events(w http.ResponseWriter, r *http.Request) {
 		}
 		return send(kind, services.VaultEvent{VaultID: uuidText(id), Seq: seq})
 	}
+	// Owner-only events carry the fresh share counters, read here (NOTIFY carries ids only).
+	lastViewers := int32(-1)
+	sendShare := func(kind string) bool {
+		counters, seq, err := c.vaults.ShareCounters(ctx, principal, id)
+		if err != nil {
+			return true // the next check decides whether the vault is gone
+		}
+		lastViewers = counters.Viewers
+		return send(kind, services.VaultEvent{VaultID: uuidText(id), Seq: seq, Share: &counters})
+	}
 	if !send(eventHello, services.VaultEvent{VaultID: uuidText(id), Seq: seq}) {
 		return
+	}
+	if counters, _, err := c.vaults.ShareCounters(ctx, principal, id); err == nil {
+		lastViewers = counters.Viewers
 	}
 
 	ticker := time.NewTicker(StreamCheckInterval)
@@ -80,6 +93,12 @@ func (c *VaultsController) Events(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			return
 		case event := <-sub.Events():
+			if services.OwnerOnlyEvent(event.Type) {
+				if !sendShare(event.Type) {
+					return
+				}
+				continue
+			}
 			if !send(event.Type, event) || event.Type == services.EventVaultGone {
 				return
 			}
@@ -96,6 +115,13 @@ func (c *VaultsController) Events(w http.ResponseWriter, r *http.Request) {
 			}
 			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil || controller.Flush() != nil {
 				return
+			}
+			// A viewer stream on an instance that stopped refreshing its row drops out of the
+			// count without any event: re-read it here.
+			if counters, _, err := c.vaults.ShareCounters(ctx, principal, id); err == nil && counters.Viewers != lastViewers {
+				if !sendShare(services.EventViewersChanged) {
+					return
+				}
 			}
 		}
 	}

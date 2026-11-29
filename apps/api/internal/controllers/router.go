@@ -22,6 +22,8 @@ type RouterDeps struct {
 	AdminSettings *AdminSettingsController
 	// Vaults serves the owner routes and the owner stream (plan sections 5 and 7).
 	Vaults *VaultsController
+	// Share serves the viewer routes and the viewer stream (plan sections 5, 6.2 and 7).
+	Share *ShareController
 	// WebApp serves the built single-page app for every path outside /api.
 	WebApp http.Handler
 }
@@ -52,6 +54,17 @@ func NewRouter(deps RouterDeps) http.Handler {
 			v1.Get("/ready", deps.Health.Ready)
 			v1.Get("/config", deps.Config.Get)
 
+			// Viewer routes: no account, addressed by tag, read-only (no route changes content).
+			// hello and unlock are writes of the attempt counters only, behind the anti-forgery
+			// header; the viewer session cookie is scoped to the vault's own path.
+			v1.Route("/share/{tag}", func(share chi.Router) {
+				share.With(httpx.RequireCSRFHeader).Post("/hello", deps.Share.Hello)
+				share.With(httpx.RequireCSRFHeader).Post("/unlock", deps.Share.Unlock)
+				share.Get("/", deps.Share.Read)
+				share.Get("/items/{itemId}", deps.Share.ReadItem)
+				share.Get("/events", deps.Share.Events)
+			})
+
 			v1.Group(func(authed chi.Router) {
 				authed.Use(deps.Auth.Authenticate)
 
@@ -80,6 +93,8 @@ func NewRouter(deps RouterDeps) http.Handler {
 						writes.Post("/", deps.Vaults.Create)
 						writes.Put("/{id}", deps.Vaults.Update)
 						writes.Delete("/{id}", deps.Vaults.Delete)
+						writes.Post("/{id}/rotate", deps.Vaults.Rotate)
+						writes.Post("/{id}/ack", deps.Vaults.Ack)
 						writes.Post("/{id}/items", deps.Vaults.CreateItem)
 						writes.Put("/{id}/items/order", deps.Vaults.ReorderItems)
 						writes.Put("/{id}/items/{itemId}", deps.Vaults.UpdateItem)

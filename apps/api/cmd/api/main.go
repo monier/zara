@@ -105,6 +105,15 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, migrator 
 	hub := services.NewEventHub(pool, cfg.DBSchema, logger)
 	go hub.Run(ctx)
 
+	// The share-password clock: the database clock, or — e2e only — the database clock plus an
+	// offset the suite controls.
+	var shareClock services.ShareClock = services.DatabaseClock{}
+	if cfg.TestClock {
+		logger.Warn("ZARA_E2E_TEST_CLOCK is enabled: the share-password clock follows test.clockOffsetSeconds (e2e only)")
+		shareClock = services.TestOffsetClock{}
+	}
+	shares := services.NewShareService(pool, services.NewPostgresRateLimiter(pool), hasher, shareClock, logger)
+
 	router := controllers.NewRouter(controllers.RouterDeps{
 		Logger:        logger,
 		Health:        controllers.NewHealthController(health, version),
@@ -114,6 +123,7 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, migrator 
 		AdminUsers:    controllers.NewAdminUsersController(services.NewUserAdminService(pool, logger), validator, logger),
 		AdminSettings: controllers.NewAdminSettingsController(settings, validator, logger),
 		Vaults:        controllers.NewVaultsController(services.NewVaultService(pool, settings, logger), settings, hub, validator, logger),
+		Share:         controllers.NewShareController(shares, hub, hasher, addresses, validator, logger),
 		WebApp:        httpx.WebApp(cfg.WebDir),
 	})
 

@@ -40,16 +40,20 @@ test.describe("Foundation — the application shell @ui @smoke", () => {
       await snap("open-viewer-before");
     });
 
+    // Since draft 6 the viewer app answers /v: an ID no vault has is "not available", and /v
+    // without an ID asks for it — same application, same neutral title.
     await test.step("Open the viewer address with a vault ID in the link", async () => {
       await shell.open("/v#Ab3x-9KqT");
-      await expect(shell.heading).toHaveText("Zara");
+      await expect(shell.heading).toHaveText("This link isn't available", { timeout: 15_000 });
+      await expect(page.getByText("Zara", { exact: true })).toBeVisible();
       expect(await shell.title()).toBe("Zara");
       await snap("open-viewer-after");
     });
 
     await test.step("The viewer address without an ID shows the same shell", async () => {
       await shell.open("/v");
-      await expect(shell.heading).toHaveText("Zara");
+      await expect(shell.heading).toHaveText("Open a vault");
+      expect(await shell.title()).toBe("Zara");
     });
   });
 

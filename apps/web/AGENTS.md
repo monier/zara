@@ -28,7 +28,7 @@ changePassword}`); it revalidates the account with `GET /auth/me` on start, so p
   guard `allowedPath` in `App.tsx` decides where each auth state may be. Gate UI on
   `hasPermission(account, code)` (`services/permissions.ts`), never on a role name.
 - All `fetch` goes through `services/api/client.ts` (adds `X-Zara-Csrf: 1` on writes); the one
-  exception is the owner stream, an `EventSource` in `hooks/useVaultStream.ts`.
+  exception is the live streams, an `EventSource` in `hooks/useEventStream.ts`.
 - Vaults: the flows live in `services/vaults.ts` (create with the full share material, open with
   the account key, seal/open text blocks — AAD = canonical vault ID ‖ item id ‖ rev). The rich
   text editor is Tiptap (StarterKit with underline and link; `@tiptap/extensions` for the
@@ -37,6 +37,20 @@ changePassword}`); it revalidates the account with `GET /auth/me` on start, so p
   JSON document, never HTML; links are limited to `http`, `https` and `mailto`. Saves go through
   `services/textSaver.ts` (400 ms debounce, flush on hide/close, revision conflicts re-based).
   Live events are applied in seq order; a gap or a differing `hello` reloads the vault.
+- Viewer: `pages/ViewerPage.tsx` is its own lazy chunk (no toolbar, no upload code, no
+  administration); text renders through `components/ReadOnlyText.tsx` (read-only Tiptap on the
+  shared schema of `components/richText.ts`). The flows live in `services/viewer.ts`: the vault ID
+  from the fragment (or typed, hyphens anywhere, then written back to the fragment with
+  `history.replaceState`) is resolved to the tag and the link secret; only the tag and the verifier
+  are sent; the unwrapped vault key is kept non-extractable in the key store under
+  `vaultKeyId(tag)` and forgotten when the server refuses the session. The gate re-reads `hello`
+  before each attempt and counts down from the server's relative seconds. `share.rotated` and a
+  refused session send the viewer back to the gate; `vault.gone` to the unavailable screen.
+- Owner sharing: `rotateSharePassword` in `services/vaults.ts` (new password and share material
+  for the same vault key, link secret cached in memory per page life); the vault page rotates by
+  itself when `rotationPending` is set (on load or on `rotation.required`), the vault list does the
+  same for every pending vault when the owner opens the app. Streams go through
+  `hooks/useEventStream.ts` (`useVaultStream` for the owner).
 - Crypto unit tests run in the Vitest `node` environment (`// @vitest-environment node`): WebCrypto
   and `Blob` come from Node, IndexedDB from `fake-indexeddb`.
 

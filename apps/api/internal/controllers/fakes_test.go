@@ -126,6 +126,8 @@ type fakeVaults struct {
 	calls   int
 	created services.CreateVaultInputs
 	item    services.CreateItemInputs
+	rotated *services.RotateInputs
+	acked   string
 }
 
 var fakeVault = services.VaultDetail{VaultSummary: services.VaultSummary{ID: "v1", EncVaultID: make([]byte, 36), EncName: make([]byte, 40),
@@ -172,4 +174,72 @@ func (f *fakeVaults) ReorderItems(context.Context, pgtype.UUID, pgtype.UUID, []p
 }
 func (f *fakeVaults) StreamState(context.Context, services.Principal, pgtype.UUID) (int64, error) {
 	return 1, f.err
+}
+
+func (f *fakeVaults) Rotate(_ context.Context, in services.RotateInputs) (services.VaultDetail, error) {
+	f.rotated = &in
+	return services.VaultDetail{VaultSummary: services.VaultSummary{ID: "v1"}, PwEpoch: in.BasePwEpoch + 1}, f.err
+}
+
+func (f *fakeVaults) Ack(_ context.Context, _, _ pgtype.UUID, kind string) (services.VaultDetail, error) {
+	f.acked = kind
+	return services.VaultDetail{VaultSummary: services.VaultSummary{ID: "v1"}}, f.err
+}
+
+func (f *fakeVaults) ShareCounters(context.Context, services.Principal, pgtype.UUID) (services.ShareCounters, int64, error) {
+	return services.ShareCounters{}, 1, f.err
+}
+
+// fakeShares is a ShareService with fixed answers; it records what reached it.
+type fakeShares struct {
+	err       error
+	helloIn   *services.HelloInputs
+	unlockIn  *services.UnlockInputs
+	hello     services.HelloOutputs
+	unlock    services.UnlockOutputs
+	session   services.ViewerSession
+	sessionOK bool
+	token     string
+}
+
+func (f *fakeShares) Hello(_ context.Context, in services.HelloInputs) (services.HelloOutputs, error) {
+	f.helloIn = &in
+	return f.hello, f.err
+}
+
+func (f *fakeShares) Unlock(_ context.Context, in services.UnlockInputs) (services.UnlockOutputs, error) {
+	f.unlockIn = &in
+	return f.unlock, f.err
+}
+
+func (f *fakeShares) ResolveSession(_ context.Context, _ []byte, token string) (services.ViewerSession, error) {
+	f.token = token
+	if !f.sessionOK {
+		return services.ViewerSession{}, services.ErrUnauthenticated
+	}
+	return f.session, nil
+}
+
+func (f *fakeShares) Read(context.Context, services.ViewerSession) (services.SharedVault, error) {
+	return services.SharedVault{Seq: 3, PwEpoch: 1}, f.err
+}
+
+func (f *fakeShares) ReadItem(context.Context, services.ViewerSession, pgtype.UUID) (services.VaultItem, error) {
+	return services.VaultItem{ID: "i1", Type: "text", Rev: 2}, f.err
+}
+
+func (f *fakeShares) StreamState(context.Context, services.ViewerSession) (int64, error) {
+	return 3, f.err
+}
+
+func (f *fakeShares) VaultLive(context.Context, pgtype.UUID) (bool, error) { return true, nil }
+
+func (f *fakeShares) OpenStream(context.Context, services.ViewerSession) (pgtype.UUID, error) {
+	return pgtype.UUID{Valid: true}, nil
+}
+
+func (f *fakeShares) TouchStream(context.Context, pgtype.UUID) error { return nil }
+
+func (f *fakeShares) CloseStream(context.Context, services.ViewerSession, pgtype.UUID) error {
+	return nil
 }

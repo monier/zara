@@ -21,7 +21,7 @@ func Recoverer(logger *slog.Logger) func(http.Handler) http.Handler {
 				}
 				logger.ErrorContext(r.Context(), "request panicked",
 					slog.String("method", r.Method),
-					slog.String("path", r.URL.Path),
+					slog.String("path", LogPath(r)),
 					slog.String("correlationId", CorrelationID(r.Context())),
 					slog.Any("panic", recovered),
 					slog.String("stack", string(debug.Stack())),

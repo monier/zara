@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"zara/api/internal/framework/httpx"
+	"zara/api/internal/framework/security"
 	"zara/api/internal/framework/validation"
 	"zara/api/internal/services"
 )
@@ -39,6 +40,13 @@ func fullRouter(out services.HealthOutputs, accounts *fakeAccounts, sessions *fa
 }
 
 func routerWith(out services.HealthOutputs, accounts *fakeAccounts, sessions *fakeSessions, users *fakeUserAdmin, settings *fakeSettings, vaults *fakeVaults) http.Handler {
+	return routerWithShares(out, accounts, sessions, users, settings, vaults, &fakeShares{})
+}
+
+// testHasher signs viewer cookies in controller tests.
+var testHasher = security.NewKeyedHasher("test-secret-test-secret-test-secret!")
+
+func routerWithShares(out services.HealthOutputs, accounts *fakeAccounts, sessions *fakeSessions, users *fakeUserAdmin, settings *fakeSettings, vaults *fakeVaults, shares *fakeShares) http.Handler {
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	v := validation.New()
 	return NewRouter(RouterDeps{
@@ -50,6 +58,7 @@ func routerWith(out services.HealthOutputs, accounts *fakeAccounts, sessions *fa
 		AdminUsers:    NewAdminUsersController(users, v, logger),
 		AdminSettings: NewAdminSettingsController(settings, v, logger),
 		Vaults:        NewVaultsController(vaults, settings, services.NewEventHub(nil, "test", logger), v, logger),
+		Share:         NewShareController(shares, services.NewEventHub(nil, "test", logger), testHasher, httpx.NewClientAddressResolver("", nil), v, logger),
 		WebApp:        webApp,
 	})
 }

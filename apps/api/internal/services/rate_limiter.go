@@ -20,6 +20,16 @@ var (
 	SignInFailureRule = RateRule{Kind: "sign-in-failure", Limit: 10, Window: 15 * time.Minute}
 	// PreloginRule: 30 prelogin lookups per address per 10 minutes.
 	PreloginRule = RateRule{Kind: "prelogin", Limit: 30, Window: 10 * time.Minute}
+	// ViewerIssueRule: 30 new viewer identifiers per address per hour (plan section 6.2).
+	ViewerIssueRule = RateRule{Kind: "viewer-issue", Limit: 30, Window: time.Hour}
+	// ShareHelloRule: 120 hello requests per address per 10 minutes.
+	ShareHelloRule = RateRule{Kind: "share-hello", Limit: 120, Window: 10 * time.Minute}
+	// ShareUnlockRule: 60 unlock requests per address per 10 minutes (the attempt rules of plan
+	// section 6.2 do the real counting, per viewer and per vault).
+	ShareUnlockRule = RateRule{Kind: "share-unlock", Limit: 60, Window: 10 * time.Minute}
+	// ShareMissRule: 20 unknown or expired tags per address per hour; past it, every hello and
+	// unlock from the address is refused, known tag or not, so the refusal reveals nothing.
+	ShareMissRule = RateRule{Kind: "share-miss", Limit: 20, Window: time.Hour}
 )
 
 // RateLimiter counts events in the database, so every instance shares one count and a restart

@@ -21,7 +21,7 @@ graph TD
     E2E["e2e runner (Playwright)<br/>ephemeral zara-e2e project"]
 
     Browser -- "same origin: HTML, assets, JSON" --> API
-    API -. "server-sent events (owner stream)" .-> Browser
+    API -. "server-sent events (owner and viewer streams)" .-> Browser
     API -- "pgx pool, search_path=zara" --> DB
     DB -. "NOTIFY zara.vault_events → every instance" .-> API
     Adminer --> DB
@@ -81,16 +81,42 @@ graph TD
   never content) and `sync` when events may have been missed; every 20 s it re-checks the session
   and the vault and sends a keep-alive comment. The browser fetches what an event names, and
   reloads the vault when a seq is skipped or a (re)connection's `hello` differs from its last seq.
+- Sharing (plan sections 3.2, 6.2): the viewer app at `/v` is its own lazy chunk (read-only
+  Tiptap, no toolbar). The vault ID stays in the fragment (`/v#xxxx-xxxx`) or is typed (hyphens
+  anywhere); the browser derives the tag and the link secret (Argon2id) and sends only the tag
+  (`POST /share/{tag}/hello`: viewer cookie, share salt, `pwEpoch`, attempt state) and the verifier
+  (`POST /share/{tag}/unlock`). Attempts are decided in one transaction holding the vault's row
+  lock: only failures count, 3 per viewer per rolling 24 h, 30 s after each, refused attempts
+  neither compared nor counted; wrong password, wrong epoch and malformed verifier are one answer
+  (`401 WRONG_PASSWORD`, constant-time compare). A correct verifier returns `wrappedVK` and a
+  viewer session (`zara_share` cookie, `Path=/api/v1/share/<tag>`, until the vault's ceiling); the
+  browser unwraps the vault key and keeps it non-extractable in IndexedDB under the tag, so a
+  reload or restart reopens the vault until the server refuses the session. Unknown, expired and
+  deleted tags answer the same `404`, counted per address. `GET /share/{tag}`, `…/items/{id}` and
+  the viewer stream `…/events` need the session; the viewer surface has no write route.
+- Rotation: `POST /vaults/{id}/rotate` (owner, one click) stores a new share salt, verifier,
+  wrapped key and password copy computed in the owner's browser (the vault key and the content
+  stay), bumps `pw_epoch`, zeroes `failed_on_epoch`, deletes every viewer session and announces
+  `share.rotated`, which sends viewers back to the gate. At 20 failures on one password the server
+  sets `rotation_pending` (attempts refused, sessions revoked, `rotation.required` on the owner
+  stream); the owner's browser rotates at once if the vault is open, else when the owner next opens
+  the app, and shows "Password changed automatically". `POST /vaults/{id}/ack` dismisses the
+  more-than-10 warning or that notice. The owner stream adds `attempts.changed`,
+  `rotation.required` and `viewers.changed` with the share counters ("Viewing now" counts open
+  viewer streams, kept as refreshed rows).
 - An account flagged "must change password" is refused by the server (`403
   PASSWORD_CHANGE_REQUIRED`) on every permission-guarded route — vaults and administration —
   until it replaces its temporary password; only `GET /auth/me`, `PUT /auth/keys` and `POST
   /auth/logout` stay open to it.
-- Rate limits (register 5/hour, failed sign-ins 10/15 min, prelogin 30/10 min, per client address)
-  are counted in `rate_events`. The client address is the connection peer, or the right-most entry
+- Rate limits (register 5/hour, failed sign-ins 10/15 min, prelogin 30/10 min, new viewer ids
+  30/hour, hello 120/10 min, unlock 60/10 min, unknown tags 20/hour — past which every hello and
+  unlock from the address is refused — per client address) are counted in `rate_events`. The client address is the connection peer, or the right-most entry
   of `TRUSTED_PROXY_HEADER` when the peer is inside `TRUSTED_PROXY_CIDRS`.
 - The e2e project runs two extra API instances: `api-peer` (same database, proves nothing is held
   in process memory — settings included) and `api-race` (its own empty schema, for the
   first-account race). Scenarios that change instance-wide state (automatic approval, limits, the
   last SuperAdmin) run last and alone, in the Playwright project `instance-wide`.
-- Planned (later drafts): the viewer side (`/share/*`, password rules, rotation); file chunks on a
+- The e2e stack alone sets `ZARA_E2E_TEST_CLOCK=enabled`, so scenarios can move the
+  share-password clock forward through the database instead of waiting 30 s or 24 h.
+- Planned (later drafts): file chunks on a
   shared blob volume (`BLOB_DIR`); River periodic retention jobs; an `oidc-simulator` app (port 5601) for single sign-on in development and e2e.

@@ -9,9 +9,18 @@ import { ApiError } from "../services/api/client";
 import { listVaults, type VaultSummary } from "../services/api/vaults";
 import { formatVaultId } from "../services/crypto";
 import { navigate } from "../services/navigation";
-import { MissingAccountKeyError, accountKey, createVault, openVault } from "../services/vaults";
+import {
+  MissingAccountKeyError,
+  accountKey,
+  createVault,
+  openVault,
+  rotatePendingVaults,
+} from "../services/vaults";
 import { errorMessage, strings } from "../strings";
 import { formatTimeLeft } from "../utils/time";
+
+/** The owner is warned when failed_total − failed_ack exceeds this (plan section 6.2). */
+const WARNING_THRESHOLD = 10;
 
 interface Row {
   vault: VaultSummary;
@@ -57,7 +66,12 @@ export default function VaultsPage({
   useEffect(() => {
     let active = true;
     listVaults()
-      .then(({ vaults }) => decryptRows(vaults))
+      // Automatic rotations the server asked for while the owner was away happen now
+      // (plan section 6.2): the server cannot change a password it never knows.
+      .then(async ({ vaults }) =>
+        (await rotatePendingVaults(vaults)) > 0 ? (await listVaults()).vaults : vaults,
+      )
+      .then((vaults) => decryptRows(vaults))
       .then((decrypted) => {
         if (active) setRows(decrypted);
       })
@@ -135,6 +149,14 @@ export default function VaultsPage({
                     >
                       {label}
                     </span>
+                    {vault.failedTotal - vault.failedAck > WARNING_THRESHOLD && (
+                      <span
+                        data-testid="vault-warning"
+                        className="text-sm whitespace-nowrap text-amber-800 dark:text-amber-300"
+                      >
+                        {strings.vaults.failed(vault.failedTotal)}
+                      </span>
+                    )}
                     <span
                       className="font-mono text-sm whitespace-nowrap text-stone-600 dark:text-stone-300"
                       data-testid="vault-id"

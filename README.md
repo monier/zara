@@ -11,8 +11,11 @@ download. Everything is encrypted in the browser — the server stores and relay
 > (temporary passwords are generated in the administrator's browser); the owner's vaults — one
 > click creates a vault with its short link and password, rich-text blocks encrypted in the
 > browser and saved as you type, expiry up to 7 days after creation, live updates between the
-> owner's tabs and devices through server-sent events fanned out by PostgreSQL `LISTEN/NOTIFY`.
-> The viewer side, files, retention and single sign-on arrive in the next steps.
+> owner's tabs and devices through server-sent events fanned out by PostgreSQL `LISTEN/NOTIFY`;
+> sharing — a viewer with no account opens `/v#xxxx-xxxx` (or types the ID), enters the password
+> and reads the vault live; failed attempts are limited per viewer (3 per 24 h, 30 s apart), the
+> owner is warned above 10, the password rotates automatically after 20 and manually in one click.
+> Files, retention and single sign-on arrive in the next steps.
 
 ---
 

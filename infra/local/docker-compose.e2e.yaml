@@ -60,6 +60,9 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}_e2e?sslmode=disable
       TRUSTED_PROXY_HEADER: X-Forwarded-For
       TRUSTED_PROXY_CIDRS: 0.0.0.0/0,::/0
+      # e2e only: the share-password clock follows the offset the suite writes to the database
+      # (settings key test.clockOffsetSeconds). Never set in docker-compose.yaml or in the image.
+      ZARA_E2E_TEST_CLOCK: enabled
 
   # Same image and database as `api`, separate process (see E2E_PEER_URL above).
   api-peer:
@@ -71,6 +74,9 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}_e2e?sslmode=disable
       TRUSTED_PROXY_HEADER: X-Forwarded-For
       TRUSTED_PROXY_CIDRS: 0.0.0.0/0,::/0
+      # e2e only: the share-password clock follows the offset the suite writes to the database
+      # (settings key test.clockOffsetSeconds). Never set in docker-compose.yaml or in the image.
+      ZARA_E2E_TEST_CLOCK: enabled
     depends_on:
       postgres:
         condition: service_healthy
@@ -86,6 +92,9 @@ services:
       DB_SCHEMA: ${DB_SCHEMA}_race
       TRUSTED_PROXY_HEADER: X-Forwarded-For
       TRUSTED_PROXY_CIDRS: 0.0.0.0/0,::/0
+      # e2e only: the share-password clock follows the offset the suite writes to the database
+      # (settings key test.clockOffsetSeconds). Never set in docker-compose.yaml or in the image.
+      ZARA_E2E_TEST_CLOCK: enabled
     depends_on:
       postgres:
         condition: service_healthy

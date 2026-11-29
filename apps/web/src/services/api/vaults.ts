@@ -16,6 +16,10 @@ export interface VaultSummary {
   itemCount: number;
   failedTotal: number;
   failedAck: number;
+  /** 20 failures on the password: this browser must rotate it (the server cannot). */
+  rotationPending: boolean;
+  /** Set after an automatic rotation until the owner dismisses the notice. */
+  autoRotatedAt: string | null;
 }
 
 export interface VaultItem {
@@ -32,7 +36,8 @@ export interface VaultDetail extends VaultSummary {
   encPassword: string;
   pwEpoch: number;
   failedOnEpoch: number;
-  rotationPending: boolean;
+  /** Open viewer streams ("Viewing now"). */
+  viewers: number;
   bytes: number;
   items: VaultItem[];
 }
@@ -92,6 +97,22 @@ export const deleteItem = (vaultId: string, itemId: string) =>
 
 export const reorderItems = (vaultId: string, itemIds: string[]) =>
   apiRequest<{ seq: number }>("PUT", `/vaults/${vaultId}/items/order`, { itemIds }, session);
+
+/** A new password generation, computed here (plan section 3.2); `pwEpoch` is the one replaced. */
+export interface RotateBody {
+  pwEpoch: number;
+  shareSalt: string;
+  verifier: string;
+  wrappedVkShare: string;
+  encPassword: string;
+}
+
+export const rotateShare = (id: string, body: RotateBody) =>
+  apiRequest<{ vault: VaultDetail }>("POST", `/vaults/${id}/rotate`, body, session);
+
+/** Dismisses the failed-attempts warning or the "changed automatically" notice. */
+export const ackVault = (id: string, kind: "attempts" | "autoRotation") =>
+  apiRequest<{ vault: VaultDetail }>("POST", `/vaults/${id}/ack`, { kind }, session);
 
 /** The owner stream of a vault (server-sent events, plan section 7). */
 export const vaultEventsUrl = (id: string) => `/api/v1/vaults/${id}/events`;

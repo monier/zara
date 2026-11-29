@@ -48,6 +48,34 @@ type VaultService interface {
 	// StreamState is what an open owner stream checks: the vault's current seq while the session
 	// and the vault live; ErrNotFound once either is gone.
 	StreamState(ctx context.Context, principal Principal, vaultID pgtype.UUID) (int64, error)
+	// Rotate stores the share material of a new password generation computed in the owner's
+	// browser (plan sections 3.2 and 6.2): pw_epoch+1, failed_on_epoch=0, rotation_pending
+	// cleared, every viewer session revoked, share.rotated announced. The vault key and the
+	// content stay. ErrRotationConflict when BasePwEpoch is no longer the current generation.
+	Rotate(ctx context.Context, in RotateInputs) (VaultDetail, error)
+	// Ack dismisses the failed-attempts warning (AckAttempts: failed_ack = failed_total) or the
+	// "password changed automatically" notice (AckAutoRotation).
+	Ack(ctx context.Context, owner, id pgtype.UUID, kind string) (VaultDetail, error)
+	// ShareCounters returns the vault's share counters and seq for the owner stream.
+	ShareCounters(ctx context.Context, principal Principal, vaultID pgtype.UUID) (ShareCounters, int64, error)
+}
+
+// What Ack dismisses.
+const (
+	AckAttempts     = "attempts"
+	AckAutoRotation = "autoRotation"
+)
+
+// RotateInputs is a new password generation, all computed in the owner's browser.
+type RotateInputs struct {
+	Owner pgtype.UUID
+	ID    pgtype.UUID
+	// BasePwEpoch is the generation the browser replaces (two tabs never rotate twice).
+	BasePwEpoch    int32
+	ShareSalt      []byte
+	Verifier       []byte
+	WrappedVKShare []byte
+	EncPassword    []byte
 }
 
 // Vault errors (plan sections 5 and 9.1).
@@ -99,16 +127,21 @@ type VaultSummary struct {
 	ItemCount    int64
 	FailedTotal  int32
 	FailedAck    int32
+	// RotationPending: 20 failures on the password; the owner's browser must rotate it.
+	RotationPending bool
+	// AutoRotatedAt is set by a rotation that cleared a pending automatic one, until acknowledged.
+	AutoRotatedAt *time.Time
 }
 
 // VaultDetail is one vault with its items.
 type VaultDetail struct {
 	VaultSummary
 	// EncPassword is AES-GCM(VK, share password): the owner's copy.
-	EncPassword     []byte
-	PwEpoch         int32
-	FailedOnEpoch   int32
-	RotationPending bool
+	EncPassword   []byte
+	PwEpoch       int32
+	FailedOnEpoch int32
+	// Viewers is the count of open viewer streams ("Viewing now").
+	Viewers int32
 	// Bytes is the ciphertext total of the items, counted against limits.vaultBytes.
 	Bytes int64
 	Items []VaultItem

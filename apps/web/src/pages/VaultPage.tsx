@@ -10,6 +10,7 @@ import { useVaultStream, type VaultStreamEvent } from "../hooks/useVaultStream";
 import type { Account } from "../services/api/auth";
 import { ApiError } from "../services/api/client";
 import {
+  ackVault,
   deleteItem,
   deleteVault,
   getItem,
@@ -28,6 +29,7 @@ import {
   openText,
   openVault,
   renameVault,
+  rotateSharePassword,
   type OpenedVault,
 } from "../services/vaults";
 import { strings } from "../strings";
@@ -43,6 +45,8 @@ interface Block {
 }
 
 const HOUR = 3_600_000;
+/** The owner is warned when failed_total − failed_ack exceeds this (plan section 6.2). */
+const WARNING_THRESHOLD = 10;
 const DURATIONS = [1, 5, 12, 24, 72];
 
 async function decryptItems(opened: OpenedVault, items: VaultItem[]) {
@@ -121,6 +125,8 @@ export default function VaultPage({
   const [savedOnce, setSavedOnce] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [rotating, setRotating] = useState(false);
+  const rotatingRef = useRef(false);
   const now = useNow(1000);
   const expiryId = useId();
 
@@ -172,7 +178,11 @@ export default function VaultPage({
   const reload = useCallback(async () => {
     try {
       const { vault: detail } = await getVault(id);
-      const openedNow = openedRef.current ?? (await openVault(detail));
+      let openedNow = openedRef.current ?? (await openVault(detail));
+      if (vaultRef.current && vaultRef.current.pwEpoch !== detail.pwEpoch) {
+        // Another tab or device changed the password: show the new one.
+        openedNow = { ...openedNow, password: (await openVault(detail)).password };
+      }
       const docs = await decryptItems(openedNow, detail.items);
       openedRef.current = openedNow;
       vaultRef.current = detail;
@@ -260,6 +270,29 @@ export default function VaultPage({
           gone();
           return;
         }
+        if (event.share) {
+          // Owner-only share events: counters, without moving seq.
+          const counters = event.share;
+          const current = vaultRef.current;
+          if (current && counters.pwEpoch !== current.pwEpoch) {
+            await reload();
+            return;
+          }
+          if (current) {
+            const next: VaultDetail = {
+              ...current,
+              viewers: counters.viewers,
+              failedTotal: counters.failedTotal,
+              failedAck: counters.failedAck,
+              failedOnEpoch: counters.failedOnEpoch,
+              rotationPending: counters.rotationPending,
+              autoRotatedAt: counters.autoRotatedAt ?? null,
+            };
+            vaultRef.current = next;
+            setVault(next);
+          }
+          return;
+        }
         if (event.type === "hello" || event.type === "sync") {
           if (event.seq !== lastSeq.current) await reload();
           return;
@@ -307,6 +340,59 @@ export default function VaultPage({
       flushAll();
     };
   }, []);
+
+  /**
+   * One click, no confirmation (plan section 6.2): a new password, re-wrapping the same vault key.
+   * Also run by itself when the server reports 20 failures on the password (rotation_pending).
+   */
+  const rotate = useCallback(async () => {
+    const current = vaultRef.current;
+    const openedNow = openedRef.current;
+    if (!current || !openedNow || rotatingRef.current) return;
+    rotatingRef.current = true;
+    setRotating(true);
+    setError("");
+    try {
+      const { vault: updated, password } = await rotateSharePassword(current, openedNow);
+      const next = { ...openedNow, password };
+      openedRef.current = next;
+      vaultRef.current = { ...updated, viewers: 0 };
+      setOpened(next);
+      setVault(vaultRef.current);
+      noteSeqRef.current(updated.seq);
+      setNotice(strings.vault.rotated);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "ROTATION_CONFLICT") enqueue(reload);
+      else setError(failureMessage(e));
+    } finally {
+      rotatingRef.current = false;
+      setRotating(false);
+    }
+  }, [enqueue, reload]);
+
+  const pending = vault?.rotationPending ?? false;
+  useEffect(() => {
+    if (pending && status === "ready") enqueue(rotate);
+  }, [pending, status, enqueue, rotate]);
+
+  const onAck = async (kind: "attempts" | "autoRotation") => {
+    setError("");
+    try {
+      const { vault: updated } = await ackVault(id, kind);
+      const current = vaultRef.current;
+      if (!current) return;
+      const next = {
+        ...current,
+        failedAck: updated.failedAck,
+        failedTotal: updated.failedTotal,
+        autoRotatedAt: updated.autoRotatedAt,
+      };
+      vaultRef.current = next;
+      setVault(next);
+    } catch (e) {
+      setError(failureMessage(e));
+    }
+  };
 
   const saveName = useCallback(
     async (value: string) => {
@@ -517,6 +603,52 @@ export default function VaultPage({
             {notice}
           </p>
         </div>
+        {(vault.autoRotatedAt || vault.failedTotal - vault.failedAck > WARNING_THRESHOLD) && (
+          <div aria-label={strings.vault.banners} role="region" className="mt-2 grid gap-2">
+            {vault.autoRotatedAt && (
+              <div
+                data-testid="auto-rotated-banner"
+                className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-950 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100"
+              >
+                <p className="min-w-0 flex-1">
+                  <strong>{strings.vault.autoRotated}</strong>
+                  {strings.vault.autoRotatedHint}
+                </p>
+                <Button
+                  className="min-h-7 px-2 py-0.5 text-sm"
+                  onClick={() => void onAck("autoRotation")}
+                >
+                  {strings.vault.autoRotatedOk}
+                </Button>
+              </div>
+            )}
+            {vault.failedTotal - vault.failedAck > WARNING_THRESHOLD && (
+              <div
+                data-testid="attempts-banner"
+                className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-950 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100"
+              >
+                <p className="min-w-0 flex-1">
+                  <strong>{strings.vault.warning(vault.failedTotal)}</strong>
+                  {strings.vault.warningHint}
+                </p>
+                <Button
+                  className="min-h-7 px-2 py-0.5 text-sm"
+                  disabled={rotating}
+                  onClick={() => enqueue(rotate)}
+                >
+                  {strings.vault.changePassword}
+                </Button>
+                <Button
+                  variant="ghost"
+                  className="min-h-7 px-2 py-0.5 text-sm"
+                  onClick={() => void onAck("attempts")}
+                >
+                  {strings.vault.dismiss}
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
         <div className="mt-2 grid items-start gap-5 md:grid-cols-[minmax(0,1fr)_300px]">
           <div aria-label={strings.vault.blocksLabel} role="group">
             {blocks.length === 0 && (
@@ -556,7 +688,15 @@ export default function VaultPage({
                   onCopied={() => setNotice(strings.vault.copied(strings.vault.link))}
                 />
                 <p className="mt-1.5 text-sm text-stone-600 dark:text-stone-300">
-                  {strings.vault.linkHint}
+                  {strings.vault.linkHint}{" "}
+                  <a
+                    href={shareLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-teal-800 underline underline-offset-2 dark:text-teal-300"
+                  >
+                    {strings.vault.openAsViewer}
+                  </a>
                 </p>
               </div>
               <div className="mb-3.5">
@@ -583,8 +723,9 @@ export default function VaultPage({
                     </Button>
                     <Button
                       className="min-h-7 px-2 py-0.5 text-sm"
-                      disabled
-                      title={strings.vault.rotateLater}
+                      title={strings.vault.rotateTitle}
+                      disabled={rotating}
+                      onClick={() => enqueue(rotate)}
                     >
                       {strings.vault.rotate}
                     </Button>
@@ -630,19 +771,27 @@ export default function VaultPage({
                 <span className="text-stone-600 dark:text-stone-300">
                   {strings.vault.viewingNow}
                 </span>
-                <span>0</span>
+                <span data-testid="viewing-now" className="flex items-center gap-1.5">
+                  {vault.viewers > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className="inline-block size-2 rounded-full bg-green-700 motion-safe:animate-pulse dark:bg-green-400"
+                    />
+                  )}
+                  {vault.viewers}
+                </span>
               </div>
               <div className="flex justify-between py-1">
                 <span className="text-stone-600 dark:text-stone-300">
                   {strings.vault.failedAttempts}
                 </span>
-                <span>{vault.failedTotal}</span>
+                <span data-testid="failed-total">{vault.failedTotal}</span>
               </div>
               <div className="flex justify-between py-1">
                 <span className="text-stone-600 dark:text-stone-300">
                   {strings.vault.onThisPassword}
                 </span>
-                <span>{vault.failedOnEpoch} / 20</span>
+                <span data-testid="failed-on-password">{vault.failedOnEpoch} / 20</span>
               </div>
             </div>
             <Button

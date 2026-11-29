@@ -23,7 +23,34 @@ const (
 	EventItemsReordered = "items.reordered"
 	EventVaultUpdated   = "vault.updated"
 	EventVaultGone      = "vault.gone"
+	// EventShareRotated: a new password generation; viewer sessions of the old one are revoked.
+	// It bumps seq like any change.
+	EventShareRotated = "share.rotated"
 )
+
+// Owner-stream-only events (plan section 7). They carry the vault's current seq without bumping
+// it (nothing a viewer reads changed), and the owner stream adds the fresh share counters.
+const (
+	EventAttemptsChanged  = "attempts.changed"
+	EventRotationRequired = "rotation.required"
+	EventViewersChanged   = "viewers.changed"
+)
+
+// OwnerOnlyEvent reports whether kind is sent to the owner stream only, never to viewers.
+func OwnerOnlyEvent(kind string) bool {
+	return kind == EventAttemptsChanged || kind == EventRotationRequired || kind == EventViewersChanged
+}
+
+// ShareCounters is what the owner sees of a vault's sharing: counters only.
+type ShareCounters struct {
+	Viewers         int32  `json:"viewers"`
+	FailedTotal     int32  `json:"failedTotal"`
+	FailedAck       int32  `json:"failedAck"`
+	FailedOnEpoch   int32  `json:"failedOnEpoch"`
+	PwEpoch         int32  `json:"pwEpoch"`
+	RotationPending bool   `json:"rotationPending"`
+	AutoRotatedAt   string `json:"autoRotatedAt,omitempty"`
+}
 
 // VaultEvent is one change of a vault, as NOTIFY carries it between instances.
 type VaultEvent struct {
@@ -31,6 +58,8 @@ type VaultEvent struct {
 	Seq     int64  `json:"seq"`
 	Type    string `json:"type"`
 	ItemID  string `json:"itemId,omitempty"`
+	// Share is added by the owner stream to owner-only events; NOTIFY never carries it.
+	Share *ShareCounters `json:"share,omitempty"`
 }
 
 // vaultEventChannel is the NOTIFY channel of a schema: instances on other schemas of the same

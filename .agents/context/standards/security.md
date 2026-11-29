@@ -45,6 +45,16 @@ No `Server` header and no header naming or describing the product.
   verifier, wrapped keys and ciphertext. Owner routes answer another person's vault — a
   SuperAdmin's request included — and an expired one with `404`. Live events carry ids and seq
   only.
+- Sharing: the server receives the tag and the verifier only; the request log shows viewer routes
+  as `/api/v1/share/{tag}/…`. Password attempts follow plan section 6.2 under the vault's row lock
+  (failed attempts only; 3 per viewer per rolling 24 h; 30 s between; refused attempts are neither
+  compared nor counted; wrong password, wrong epoch and malformed verifier are one `401`, compared
+  in constant time; 20 on one password pause the vault until the owner's browser rotates it).
+  Unknown, expired and deleted tags answer the same `404`. Viewer cookies: `zara_viewer` (signed
+  identifier, `Path=/api/v1/share`, 400 days) and `zara_share` (session token, only its keyed hash
+  is stored, `Path=/api/v1/share/<tag>`, until the vault's ceiling); both `HttpOnly`, `Secure`,
+  `SameSite=Lax`. Every rotation deletes the vault's viewer sessions. The e2e-only clock seam
+  (`ZARA_E2E_TEST_CLOCK=enabled`) exists only in the e2e Compose file.
 - Sessions: random token in the `zara_session` cookie (`HttpOnly`, `Secure`, `SameSite=Lax`,
   `Path=/api`, 7 days sliding); only its keyed hash is stored. Every write needs `X-Zara-Csrf: 1`.
 - Accounts: the server stores Argon2id of the auth key, never the password; wrong password, unknown

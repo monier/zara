@@ -1,12 +1,9 @@
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
-import StarterKit from "@tiptap/starter-kit";
 import { Placeholder } from "@tiptap/extensions/placeholder";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { strings } from "../strings";
 import { Button } from "./Button";
-
-/** Rich-text links: http, https and mailto only (plan section 11). */
-export const ALLOWED_LINK = /^(https?:\/\/|mailto:)/i;
+import { ALLOWED_LINK, parseDoc, richTextKit } from "./richText";
 
 interface TextBlockProps {
   index: number;
@@ -19,14 +16,6 @@ interface TextBlockProps {
   onRemove: () => void;
   onMove: (delta: -1 | 1) => void;
   disabled?: boolean;
-}
-
-function parseDoc(doc: string): object | null {
-  try {
-    return JSON.parse(doc) as object;
-  } catch {
-    return null;
-  }
 }
 
 function ToolButton({
@@ -154,24 +143,7 @@ export function TextBlock({
   const [linkError, setLinkError] = useState("");
 
   const editor = useEditor({
-    extensions: [
-      StarterKit.configure({
-        heading: { levels: [2] },
-        blockquote: false,
-        strike: false,
-        horizontalRule: false,
-        link: {
-          openOnClick: false,
-          autolink: true,
-          defaultProtocol: "https",
-          protocols: ["mailto"],
-          HTMLAttributes: { rel: "noopener noreferrer nofollow", target: "_blank" },
-          isAllowedUri: (url) => ALLOWED_LINK.test(url),
-          shouldAutoLink: (url) => ALLOWED_LINK.test(url),
-        },
-      }),
-      Placeholder.configure({ placeholder: strings.vault.placeholder }),
-    ],
+    extensions: [richTextKit(), Placeholder.configure({ placeholder: strings.vault.placeholder })],
     content: parseDoc(initialDoc),
     injectCSS: false,
     enableContentCheck: true,

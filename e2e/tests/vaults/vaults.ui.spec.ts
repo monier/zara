@@ -80,7 +80,8 @@ test.describe("Vaults — the owner's vaults and live text @ui", () => {
       expect(password).toMatch(PASSWORD_FORMAT);
       await expect(vaults.name).toHaveValue("Untitled vault");
       await expect(vaults.expiresIn).toHaveText(/Deleted in (4h 59m|5h 0m)/);
-      await expect(page.getByRole("button", { name: "Rotate" })).toBeDisabled();
+      // Draft 6 made Rotate live (one click, plan section 6.2).
+      await expect(page.getByRole("button", { name: "Rotate" })).toBeEnabled();
       await snap("new-vault");
       await expectAccessible(page);
     });

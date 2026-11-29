@@ -17,6 +17,15 @@ type correlationKey struct{}
 
 var correlationPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
+// sharePathPattern finds the tag in a viewer route (/api/v1/share/<tag>/…).
+var sharePathPattern = regexp.MustCompile(`^(/api/v1/share/)[^/]*`)
+
+// LogPath is the request path as logs may show it: a viewer route's tag is replaced, so no log
+// line ever holds a tag (plan section 11).
+func LogPath(r *http.Request) string {
+	return sharePathPattern.ReplaceAllString(r.URL.Path, "${1}{tag}")
+}
+
 // CorrelationID returns the request's correlation id, or "" outside a request.
 func CorrelationID(ctx context.Context) string {
 	id, _ := ctx.Value(correlationKey{}).(string)
@@ -67,7 +76,7 @@ func RequestLogger(logger *slog.Logger) func(http.Handler) http.Handler {
 			r = r.WithContext(ctx)
 
 			started := time.Now()
-			attrs := []any{slog.String("method", r.Method), slog.String("path", r.URL.Path), slog.String("correlationId", id)}
+			attrs := []any{slog.String("method", r.Method), slog.String("path", LogPath(r)), slog.String("correlationId", id)}
 			logger.DebugContext(ctx, "request started", attrs...)
 
 			recorder := &statusRecorder{ResponseWriter: w}

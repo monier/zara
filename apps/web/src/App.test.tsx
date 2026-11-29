@@ -237,7 +237,11 @@ describe("App", () => {
       window.history.replaceState(null, "", "/v");
       render(<App />);
     });
-    expect(screen.getByRole("heading", { level: 1, name: "Zara" })).toBeInTheDocument();
+    // Without a fragment, the viewer asks for the vault ID; the owner app never starts.
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Open a vault" }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Vault ID")).toBeInTheDocument();
     expect(account.restoreSession).not.toHaveBeenCalled();
   });
 });

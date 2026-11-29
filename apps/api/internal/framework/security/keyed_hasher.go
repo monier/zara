@@ -13,6 +13,8 @@ const (
 	PurposeSessionToken  = "zara/session-token"
 	PurposeClientAddress = "zara/client-address"
 	PurposePreloginSalt  = "zara/prelogin-salt"
+	PurposeViewerID      = "zara/viewer-id"
+	PurposeViewerSession = "zara/viewer-session"
 )
 
 // KeyedHasher computes HMAC-SHA-256(APP_SECRET, purpose ‖ 0x00 ‖ value). Deterministic across

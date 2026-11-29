@@ -32,6 +32,13 @@ The runner's `stacks/e2e.md` applies in full; this file adds the repository's sp
   server rules and the live stream; the stream is read with Node's `fetch`, also against
   `E2E_PEER_URL`), `settleTemporaryPassword` (an account created by the SuperAdmin must replace
   its temporary password before the server serves it anything else).
+- **Sharing helper.** `helpers/sharing.ts`: `ApiViewer` (a browserless viewer on its own address:
+  `greet`/`hello`, `unlock`, `fail`, `read`, cookies sent explicitly), `failFromNewViewers`,
+  `vaultTag` (a browser vault's tag, from the database), `shareRow` (counters), `openSse` /
+  `openViewerStream`, and `setShareClockOffset` — the e2e-only clock seam (the API honours the
+  `settings` row `test.clockOffsetSeconds` because the e2e Compose file sets
+  `ZARA_E2E_TEST_CLOCK=enabled`). Scenarios that move the clock run in `instance-wide` and reset it
+  to 0. `pages/ViewerPage.ts` is the viewer's page object.
 - **Database helper.** `helpers/db.ts` (`E2E_DATABASE_URL`): assertions on what the server stores
   (`columnsContaining`) and states no screen can set (`setAccountState`, used only for a forced
   password change that keeps the keys). Register through the UI (`pages/AuthPage.ts`) when the
@@ -42,7 +49,7 @@ The runner's `stacks/e2e.md` applies in full; this file adds the repository's sp
   `Single sign-on`, `Resilience`), in `tests/<slice>/`. Numbering is continuous across the slice's
   spec files (`Foundation`: 01–04 `@ui`, 05–08 `@api`; `Accounts`: 01–07 `@ui`, 08–10 `@api`;
   `Administration`: 01–08 `@ui`, 09–10 `@api`, 11–13 `instance-wide`; `Vaults`: 01–07 `@ui`,
-  08–14 `@api`, 15 `instance-wide`). The artifact-storage contract sits under
+  08–14 `@api`, 15 `instance-wide`; `Sharing`: 01–13 `@ui`, 14–19 `@api`, 20–21 `instance-wide`). The artifact-storage contract sits under
   `Operations` › `Test artifacts`.
 - **Fixtures.** `fixtures/test.ts`: `snap` (step screenshot into the run folder), `api` / `newApi`
   (request contexts logging every call to `logs/api/`), `clientAddress`, `expectAccessible` (axe,

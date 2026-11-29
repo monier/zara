@@ -24,6 +24,7 @@ import {
   generateVaultId,
   keyStore,
   openVaultKey,
+  openVaultKeyForRotation,
   toBase64Url,
 } from "./crypto";
 
@@ -189,4 +190,69 @@ export async function changeExpiry(
   return (
     await api.updateVault(vault.id, { encName: vault.encName, expiresAt: expiresAt.toISOString() })
   ).vault;
+}
+
+/**
+ * The link secret of a vault, derived once per page life (one Argon2id run) and kept in memory
+ * only — never persisted.
+ */
+const linkSecrets = new Map<string, Promise<CryptoKey>>();
+
+function linkSecretFor(serverVaultId: string, vaultId: string): Promise<CryptoKey> {
+  let secret = linkSecrets.get(serverVaultId);
+  if (!secret) {
+    secret = getConfig().then((config) => {
+      assertKdfParams(config.kdfParams);
+      return deriveLink(vaultId, fromBase64Url(config.instanceSalt), config.kdfParams).then(
+        (keys) => keys.linkSecret,
+      );
+    });
+    secret.catch(() => linkSecrets.delete(serverVaultId));
+    linkSecrets.set(serverVaultId, secret);
+  }
+  return secret;
+}
+
+/**
+ * Rotates the share password (plan sections 3.2 and 6.2): a new random password, a new share salt,
+ * verifier and wrapped copy of the same vault key — the content is not re-encrypted. The server
+ * revokes every viewer session. Used by the Rotate button and by the automatic rotation the
+ * server asks for after 20 failures (it cannot rotate itself: it never knows a password).
+ */
+export async function rotateSharePassword(
+  vault: api.VaultDetail,
+  opened: OpenedVault,
+): Promise<{ vault: api.VaultDetail; password: string }> {
+  const uk = await accountKey();
+  const [extractable, linkSecret] = await Promise.all([
+    openVaultKeyForRotation(uk, fromBase64Url(vault.wrappedVkOwner)),
+    linkSecretFor(vault.id, opened.vaultId),
+  ]);
+  const password = generateSharePassword();
+  const share = await createShareMaterial(linkSecret, password, extractable);
+  const encPassword = await encryptPasswordCopy(opened.vaultKey, password);
+  const { vault: updated } = await api.rotateShare(vault.id, {
+    pwEpoch: vault.pwEpoch,
+    shareSalt: toBase64Url(share.shareSalt),
+    verifier: toBase64Url(share.verifier),
+    wrappedVkShare: toBase64Url(share.wrappedVK),
+    encPassword: toBase64Url(encPassword),
+  });
+  return { vault: updated, password };
+}
+
+/** Performs the automatic rotations the server asked for, e.g. when the owner opens the app. */
+export async function rotatePendingVaults(vaults: api.VaultSummary[]): Promise<number> {
+  let done = 0;
+  for (const summary of vaults.filter((v) => v.rotationPending)) {
+    try {
+      const { vault } = await api.getVault(summary.id);
+      if (!vault.rotationPending) continue;
+      await rotateSharePassword(vault, await openVault(vault));
+      done += 1;
+    } catch {
+      // another tab rotated first, or the vault is gone: the vault page retries on open
+    }
+  }
+  return done;
 }

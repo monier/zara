@@ -3,7 +3,6 @@ import { AuthProvider, useAuth, type AuthState } from "./hooks/useAuth";
 import { usePath } from "./hooks/usePath";
 import AuthPage from "./pages/AuthPage";
 import ChangePasswordPage from "./pages/ChangePasswordPage";
-import HomePage from "./pages/HomePage";
 import PendingPage from "./pages/PendingPage";
 import SettingsPage from "./pages/SettingsPage";
 import UsersPage from "./pages/UsersPage";
@@ -14,6 +13,8 @@ import { strings } from "./strings";
 
 /** The vault page carries the editor (Tiptap): its own chunk, loaded when a vault opens. */
 const VaultPage = lazy(() => import("./pages/VaultPage"));
+/** The viewer app: its own chunk — no editor toolbar, no upload code, no administration. */
+const ViewerPage = lazy(() => import("./pages/ViewerPage"));
 
 const VAULT_PATH = /^\/vaults\/([0-9a-f-]{36})$/;
 
@@ -84,7 +85,9 @@ export default function App() {
   return (
     <div className="min-h-screen bg-stone-50 font-sans text-stone-900 dark:bg-stone-950 dark:text-stone-100">
       {path === "/v" || path.startsWith("/v/") ? (
-        <HomePage />
+        <Suspense fallback={<Splash />}>
+          <ViewerPage />
+        </Suspense>
       ) : (
         <AuthProvider lockedNotice={strings.auth.locked}>
           <OwnerApp />

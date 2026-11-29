@@ -51,3 +51,20 @@ const (
 	// CodeVaultTooLarge: a vault over limits.vaultBytes (limit in bytes).
 	CodeVaultTooLarge = "VAULT_TOO_LARGE"
 )
+
+// Sharing error codes (plan sections 5 and 6.2). Attempt answers carry `data` with the viewer's
+// state: attemptsLeft, retryAt / retryInSeconds, lockedUntil / lockedForSeconds.
+const (
+	// CodeRotationConflict: the password generation changed since the browser read it.
+	CodeRotationConflict = "ROTATION_CONFLICT"
+	// CodeWrongPassword: a counted failure — wrong password, wrong epoch or malformed verifier.
+	CodeWrongPassword = "WRONG_PASSWORD"
+	// CodeShareWait: refused, not counted: the 30-second wait after a failure runs.
+	CodeShareWait = "SHARE_WAIT"
+	// CodeShareLocked: refused, not counted: three failures in 24 hours.
+	CodeShareLocked = "SHARE_LOCKED"
+	// CodeSharePaused: refused, not counted: the vault waits for its automatic rotation.
+	CodeSharePaused = "SHARE_PAUSED"
+	// CodeViewerRequired: unlock without a viewer identifier (call hello first).
+	CodeViewerRequired = "VIEWER_REQUIRED"
+)

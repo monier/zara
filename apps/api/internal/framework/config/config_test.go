@@ -156,3 +156,21 @@ func TestLoad_RefusesAMalformedProxyNetwork(t *testing.T) {
 
 	require.ErrorIs(t, err, ErrInvalidConfig)
 }
+
+func TestLoad_TheE2ETestClockIsOffUnlessExplicitlyEnabled(t *testing.T) {
+	cfg, err := Load(context.Background(), lookupFrom(validEnv()))
+	require.NoError(t, err)
+	assert.False(t, cfg.TestClock, "off by default")
+
+	env := validEnv()
+	env["ZARA_E2E_TEST_CLOCK"] = "enabled"
+	cfg, err = Load(context.Background(), lookupFrom(env))
+	require.NoError(t, err)
+	assert.True(t, cfg.TestClock)
+
+	for _, value := range []string{"1", "true", "yes"} {
+		env["ZARA_E2E_TEST_CLOCK"] = value
+		_, err = Load(context.Background(), lookupFrom(env))
+		assert.ErrorIs(t, err, ErrInvalidConfig, "only the explicit value turns it on: %q", value)
+	}
+}
