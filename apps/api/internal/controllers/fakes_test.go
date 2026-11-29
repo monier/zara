@@ -119,3 +119,57 @@ func (f *fakeAccounts) Account(context.Context, pgtype.UUID) (services.AccountOu
 func (f *fakeAccounts) ChangeKeys(context.Context, services.ChangeKeysInputs) (services.AccountOutputs, error) {
 	return account, f.err
 }
+
+// fakeVaults returns err when set, else fixed values; it records what reached it.
+type fakeVaults struct {
+	err     error
+	calls   int
+	created services.CreateVaultInputs
+	item    services.CreateItemInputs
+}
+
+var fakeVault = services.VaultDetail{VaultSummary: services.VaultSummary{ID: "v1", EncVaultID: make([]byte, 36), EncName: make([]byte, 40),
+	WrappedVKOwner: make([]byte, 60), CreatedAt: time.Unix(0, 0), ExpiresAt: time.Unix(3600, 0), MaxExpiresAt: time.Unix(7200, 0), Seq: 1}}
+
+func (f *fakeVaults) List(context.Context, pgtype.UUID) ([]services.VaultSummary, error) {
+	f.calls++
+	return []services.VaultSummary{fakeVault.VaultSummary}, f.err
+}
+func (f *fakeVaults) Create(_ context.Context, in services.CreateVaultInputs) (services.VaultDetail, error) {
+	f.calls++
+	f.created = in
+	return fakeVault, f.err
+}
+func (f *fakeVaults) Get(context.Context, pgtype.UUID, pgtype.UUID) (services.VaultDetail, error) {
+	f.calls++
+	return fakeVault, f.err
+}
+func (f *fakeVaults) Update(context.Context, services.UpdateVaultInputs) (services.VaultDetail, error) {
+	f.calls++
+	return fakeVault, f.err
+}
+func (f *fakeVaults) Delete(context.Context, pgtype.UUID, pgtype.UUID) error { f.calls++; return f.err }
+func (f *fakeVaults) GetItem(context.Context, pgtype.UUID, pgtype.UUID, pgtype.UUID) (services.VaultItem, error) {
+	f.calls++
+	return services.VaultItem{ID: "i1", Type: "text", Rev: 1}, f.err
+}
+func (f *fakeVaults) CreateItem(_ context.Context, in services.CreateItemInputs) (services.ItemChange, error) {
+	f.calls++
+	f.item = in
+	return services.ItemChange{Item: services.VaultItem{ID: "i1", Type: "text", Rev: 1}, Seq: 2}, f.err
+}
+func (f *fakeVaults) UpdateItem(context.Context, services.UpdateItemInputs) (services.ItemChange, error) {
+	f.calls++
+	return services.ItemChange{Item: services.VaultItem{ID: "i1", Type: "text", Rev: 2}, Seq: 3}, f.err
+}
+func (f *fakeVaults) DeleteItem(context.Context, pgtype.UUID, pgtype.UUID, pgtype.UUID) (int64, error) {
+	f.calls++
+	return 4, f.err
+}
+func (f *fakeVaults) ReorderItems(context.Context, pgtype.UUID, pgtype.UUID, []pgtype.UUID) (int64, error) {
+	f.calls++
+	return 5, f.err
+}
+func (f *fakeVaults) StreamState(context.Context, services.Principal, pgtype.UUID) (int64, error) {
+	return 1, f.err
+}

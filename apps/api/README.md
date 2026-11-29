@@ -2,7 +2,8 @@
 
 The Zara backend, in Go: the HTTP API under `/api/v1`, and the host of the built web app (`apps/web`)
 on the same origin. It serves health and readiness, registration, sign-in and server sessions, the
-administration of users and settings,
+administration of users and settings, the owner's vaults with their live stream (server-sent
+events fanned out through PostgreSQL `LISTEN/NOTIFY`),
 applies database migrations at start, sets the security headers on every response and serves the
 web app with an SPA fallback.
 
@@ -26,12 +27,25 @@ web app with an SPA fallback.
 | `DELETE /api/v1/admin/users/{id}` | Delete (or reject) an account, its sessions and its vaults; `409 LAST_ADMINISTRATOR`, `OWN_ACCOUNT` |
 | `POST /api/v1/admin/users/{id}/reset-password` | `{authKey, kdfSalt, kdfParams, wrappedAccountKey}` → `{user}`: must change its password, sessions revoked, vaults deleted; `409 OWN_ACCOUNT`, `ACCOUNT_PENDING`, `NOT_PASSWORD_ACCOUNT` |
 | `GET /api/v1/admin/settings`, `PUT /api/v1/admin/settings` | `{registration: {autoApprove}, limits: {textItemBytes, fileBytes, vaultBytes, itemsPerVault}, vault: {defaultLifetimeHours, maxLifetimeHours}, accounts: {retentionDays}}` — `PUT` replaces all; a value out of bounds → `400 VALIDATION_ERROR` naming it |
+| `GET /api/v1/vaults` | `Vault-Read`: `{vaults: [{id, encVaultId, encName, wrappedVkOwner, createdAt, expiresAt, maxExpiresAt, seq, itemCount, failedTotal, failedAck}]}` — the caller's live vaults, newest first |
+| `POST /api/v1/vaults` | `Vault-Write`: `{tag, encVaultId, encName, wrappedVkOwner, shareSalt, verifier, wrappedVkShare, encPassword, expiresInHours?}` → `201 {vault}`; `409 TAG_TAKEN`; `422 LIFETIME_TOO_LONG` (`data.limit` hours) |
+| `GET /api/v1/vaults/{id}` | `{vault}` with `encPassword`, `pwEpoch`, counters, `bytes` and `items: [{id, type, position, rev, encPayload, state, bytes}]`; another person's or an expired vault = `404` |
+| `PUT /api/v1/vaults/{id}` | `{encName, expiresAt}` (plan's PATCH) → `{vault}`; `422 EXPIRY_IN_PAST`, `LIFETIME_TOO_LONG` past `maxExpiresAt` |
+| `DELETE /api/v1/vaults/{id}` | Deletes the vault and its items now |
+| `GET /api/v1/vaults/{id}/items/{itemId}` | `{item}` — what a live client fetches when an event names it |
+| `POST /api/v1/vaults/{id}/items` | `{id, type: "text", encPayload}` (id chosen by the browser) → `201 {item, seq}`; `422 TEXT_TOO_LARGE`, `TOO_MANY_ITEMS`, `VAULT_TOO_LARGE` with `data.limit`; `409 ITEM_EXISTS` |
+| `PUT /api/v1/vaults/{id}/items/{itemId}` | `{baseRev, encPayload}` → `{item, seq}` at `baseRev + 1`; `409 REVISION_CONFLICT` |
+| `DELETE /api/v1/vaults/{id}/items/{itemId}` | → `{seq}` |
+| `PUT /api/v1/vaults/{id}/items/order` | `{itemIds}` (every item once) → `{seq}`; `409 ITEM_ORDER_MISMATCH` |
+| `GET /api/v1/vaults/{id}/events` | Server-sent events: `hello {seq}` first, then `item.upserted`, `item.deleted`, `items.reordered`, `vault.updated`, `vault.gone`, `sync`; each `id: <seq>`, `data: {vaultId, seq, type, itemId?}` — never content |
 | any other `/api/*` | `404 NOT_FOUND` envelope (`405 METHOD_NOT_ALLOWED` for a wrong method) |
 | everything else | the web app: a file from `WEB_DIR`, or `index.html` |
 
 Every API answer uses the envelope `{status, code?, message, data}`. Every write needs the header
 `X-Zara-Csrf: 1` (`403` otherwise). A route needing a session answers `401` without one and `403`
-when the caller lacks the permission.
+when the caller lacks the permission. An account that must change its password gets `403
+PASSWORD_CHANGE_REQUIRED` from every route except `GET /auth/me`, `PUT /auth/keys` and `POST
+/auth/logout`.
 
 ## Commands
 

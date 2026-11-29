@@ -69,8 +69,36 @@ Read once in `internal/framework/config`. Secrets go through `SecretProvider`
 - HTTP methods are `GET`, `POST`, `PUT`, `DELETE` only; plan section 5's `PATCH` routes map to `PUT`
   with the full set of mutable fields (`PUT /admin/users/{id}` = email, role, status; `PUT
   /admin/settings` = every setting).
+- An account flagged `must_change_password` is held on that step by the server:
+  `RequirePermission` answers `403 PASSWORD_CHANGE_REQUIRED` before any permission check, so every
+  vault and administration route refuses it; only `GET /auth/me`, `PUT /auth/keys` and `POST
+  /auth/logout` (session-only routes) stay open. Any new route that needs a permission inherits
+  this; a new session-only route must decide explicitly whether a flagged account may use it.
 - Administration routes sit in the `/admin` sub-router of `controllers/router.go`, which applies
   `RequirePermission(Global-ReadWrite)` once; its writes add `RequireCSRFHeader`.
+
+## Vaults and live updates
+
+- `services.VaultService` (`DefaultVaultService`): every query is scoped by `owner_id` and
+  `expires_at > now()`; another person's or an expired vault is `ErrNotFound` (`404`), whoever asks.
+  Changes lock the vault row (`LockOwnerVault`), check the limits read through the settings
+  accessor (`LimitError{Kind, Limit}` → `422` with `data.limit`), write, bump `vaults.seq` and
+  queue the `NOTIFY` (`notifyVault`) in one transaction. Item ids are chosen by the browser
+  (the ciphertext's AAD binds them); updates carry `baseRev` (`409 REVISION_CONFLICT`).
+- Expiry: `max_expires_at` = creation + `vault.maxLifetimeHours` (≤ `HardMaxLifetimeHours`), fixed
+  at creation; `PUT /vaults/{id}` accepts any future time up to it (database clock).
+- Deleting an account or resetting its password deletes its vaults in the same transaction
+  (`deleteVaultsOfOwner`, which also announces `vault.gone`). File chunks (later) must be removed
+  at the same points.
+- Live fan-out: `services.EventHub` holds one hijacked pool connection that `LISTEN`s on
+  `"<DB_SCHEMA>.vault_events"` and hands notifications to this instance's subscriptions; on a lost
+  connection or a slow reader it signals a resync instead of guessing. It is started in
+  `cmd/api/main.go` (`go hub.Run(ctx)`). The SSE handler (`VaultsController.Events`) subscribes
+  first, then reads the seq (`StreamState`, which also requires the session to still exist), sends
+  `hello`, forwards events, answers resyncs with `sync {seq}`, and re-checks every
+  `StreamCheckInterval` (20 s). The only per-process state is the set of open streams.
+- Item bodies may carry up to `MaxItemBody` (16 MiB of ciphertext, base64url); every other body
+  keeps the 16 KiB cap of `httpx.DecodeJSON`.
 
 ## Tests
 
@@ -78,15 +106,18 @@ Read once in `internal/framework/config`. Secrets go through `SecretProvider`
   (testcontainers-go) and gives each test a freshly migrated schema; packages using it terminate the
   container in `TestMain`. `make test` wires Podman (`DOCKER_HOST`, Ryuk disabled) when a Podman
   machine runs.
-- Controllers are tested with fake services (`controllers/fakes_test.go`); services against the
-  real database.
+- Controllers are tested with fake services (`controllers/fakes_test.go`, `routerWith` in
+  `router_test.go`); services against the real database — the live fan-out with two `EventHub`s on
+  one schema (two instances).
 
 ## Statelessness
 
 Nothing that matters lives in process memory: no in-process cache, limiter or generated secret.
-Sessions, rate-limit events and the instance salt are rows; expiry and rate windows use the
-database clock so instances agree.
-The only per-process state is "this instance has finished migrating", which gates readiness.
+Sessions, rate-limit events, the instance salt, vaults and their live-update `seq` are rows;
+expiry and rate windows use the database clock so instances agree. Live updates travel through
+PostgreSQL `NOTIFY`, so a change on any instance reaches streams on every instance.
+The only per-process state is "this instance has finished migrating", which gates readiness, and
+the set of SSE streams open on this instance.
 
 ## Context
 

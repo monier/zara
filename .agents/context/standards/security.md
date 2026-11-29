@@ -38,6 +38,13 @@ No `Server` header and no header naming or describing the product.
   `TRUSTED_PROXY_CIDRS`).
 - Rate limits are counted in the database: register 5 per address per hour, failed sign-ins and key
   changes 10 per 15 minutes, prelogin 30 per 10 minutes (hello and unlock come with sharing).
+- An account flagged "must change password" is refused by the server (`403
+  PASSWORD_CHANGE_REQUIRED`) everywhere except `GET /auth/me`, `PUT /auth/keys` and `POST
+  /auth/logout` — not only by the web app's route guard.
+- Vaults: the server receives the tag (never the vault ID), the SHA-256 it stores of the share
+  verifier, wrapped keys and ciphertext. Owner routes answer another person's vault — a
+  SuperAdmin's request included — and an expired one with `404`. Live events carry ids and seq
+  only.
 - Sessions: random token in the `zara_session` cookie (`HttpOnly`, `Secure`, `SameSite=Lax`,
   `Path=/api`, 7 days sliding); only its keyed hash is stored. Every write needs `X-Zara-Csrf: 1`.
 - Accounts: the server stores Argon2id of the auth key, never the password; wrong password, unknown

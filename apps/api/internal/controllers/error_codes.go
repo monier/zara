@@ -24,3 +24,30 @@ const (
 	// CodeEmailTaken: another account already has this email.
 	CodeEmailTaken = "EMAIL_TAKEN"
 )
+
+// CodePasswordChangeRequired: the account must replace its temporary password before any route
+// other than /auth/me, /auth/keys and /auth/logout.
+const CodePasswordChangeRequired = "PASSWORD_CHANGE_REQUIRED"
+
+// Vault error codes (plan sections 5 and 9.1). Limit errors carry `data: {limit}` so the message
+// can name the value.
+const (
+	// CodeTagTaken: another vault has this tag; the browser draws another vault ID.
+	CodeTagTaken = "TAG_TAKEN"
+	// CodeItemExists: an item with this id exists already.
+	CodeItemExists = "ITEM_EXISTS"
+	// CodeRevisionConflict: the item changed since the revision the browser edited.
+	CodeRevisionConflict = "REVISION_CONFLICT"
+	// CodeItemOrderMismatch: a reorder that does not list exactly the vault's items.
+	CodeItemOrderMismatch = "ITEM_ORDER_MISMATCH"
+	// CodeExpiryInPast: the expiry is not in the future.
+	CodeExpiryInPast = "EXPIRY_IN_PAST"
+	// CodeLifetimeTooLong: the expiry is after the vault's ceiling (limit in hours).
+	CodeLifetimeTooLong = "LIFETIME_TOO_LONG"
+	// CodeTextTooLarge: a text item over limits.textItemBytes (limit in bytes).
+	CodeTextTooLarge = "TEXT_TOO_LARGE"
+	// CodeTooManyItems: a vault already at limits.itemsPerVault (limit = count).
+	CodeTooManyItems = "TOO_MANY_ITEMS"
+	// CodeVaultTooLarge: a vault over limits.vaultBytes (limit in bytes).
+	CodeVaultTooLarge = "VAULT_TOO_LARGE"
+)

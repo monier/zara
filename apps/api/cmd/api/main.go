@@ -101,6 +101,9 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, migrator 
 	sessions := services.NewSessionService(pool, hasher)
 	accounts := services.NewAccountService(pool, sessions, services.NewPostgresRateLimiter(pool), policy, hasher, logger)
 	addresses := httpx.NewClientAddressResolver(cfg.TrustedProxyHeader, cfg.TrustedProxies)
+	// Live updates: this instance's listener on the schema's NOTIFY channel (plan section 7).
+	hub := services.NewEventHub(pool, cfg.DBSchema, logger)
+	go hub.Run(ctx)
 
 	router := controllers.NewRouter(controllers.RouterDeps{
 		Logger:        logger,
@@ -110,6 +113,7 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, migrator 
 		Account:       controllers.NewAuthController(accounts, validator, addresses, logger),
 		AdminUsers:    controllers.NewAdminUsersController(services.NewUserAdminService(pool, logger), validator, logger),
 		AdminSettings: controllers.NewAdminSettingsController(settings, validator, logger),
+		Vaults:        controllers.NewVaultsController(services.NewVaultService(pool, settings, logger), settings, hub, validator, logger),
 		WebApp:        httpx.WebApp(cfg.WebDir),
 	})
 

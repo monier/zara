@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { Suspense, lazy, useEffect } from "react";
 import { AuthProvider, useAuth, type AuthState } from "./hooks/useAuth";
 import { usePath } from "./hooks/usePath";
 import AuthPage from "./pages/AuthPage";
@@ -11,6 +11,22 @@ import VaultsPage from "./pages/VaultsPage";
 import { navigate } from "./services/navigation";
 import { Permissions, hasPermission } from "./services/permissions";
 import { strings } from "./strings";
+
+/** The vault page carries the editor (Tiptap): its own chunk, loaded when a vault opens. */
+const VaultPage = lazy(() => import("./pages/VaultPage"));
+
+const VAULT_PATH = /^\/vaults\/([0-9a-f-]{36})$/;
+
+function Splash() {
+  return (
+    <main className="flex min-h-screen items-center justify-center">
+      <h1 className="text-3xl font-semibold tracking-tight">{strings.appName}</h1>
+      <p className="sr-only" role="status">
+        {strings.loading}
+      </p>
+    </main>
+  );
+}
 
 const SIGNED_OUT_PATHS = ["/signin", "/register"];
 /** The administration: Global-ReadWrite only (the server refuses everyone else as well). */
@@ -41,16 +57,7 @@ function OwnerApp() {
     if (target && target !== path) navigate(target, { replace: true });
   }, [target, path]);
 
-  if (state.status === "loading" || target !== path) {
-    return (
-      <main className="flex min-h-screen items-center justify-center">
-        <h1 className="text-3xl font-semibold tracking-tight">{strings.appName}</h1>
-        <p className="sr-only" role="status">
-          {strings.loading}
-        </p>
-      </main>
-    );
-  }
+  if (state.status === "loading" || target !== path) return <Splash />;
   if (state.status === "signedOut") {
     return <AuthPage mode={path === "/register" ? "register" : "signIn"} notice={state.notice} />;
   }
@@ -60,6 +67,14 @@ function OwnerApp() {
     return <ChangePasswordPage account={state.account} onSignOut={onSignOut} />;
   if (path === "/users") return <UsersPage account={state.account} onSignOut={onSignOut} />;
   if (path === "/settings") return <SettingsPage account={state.account} onSignOut={onSignOut} />;
+  const vault = VAULT_PATH.exec(path);
+  if (vault) {
+    return (
+      <Suspense fallback={<Splash />}>
+        <VaultPage key={vault[1]} id={vault[1]} account={state.account} onSignOut={onSignOut} />
+      </Suspense>
+    );
+  }
   return <VaultsPage account={state.account} onSignOut={onSignOut} />;
 }
 

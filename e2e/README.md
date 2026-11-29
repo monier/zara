@@ -15,6 +15,7 @@ and network it created.
 | `helpers/artifacts.ts` | Run folder, retention count, base URL |
 | `helpers/accounts.ts` | `ADMIN` (created by Accounts 01), placeholder emails, random client addresses, API registrations, session cookies |
 | `helpers/admin.ts` | A SuperAdmin session through the sign-in screen, the administration API (`AdminApi`), second browser actors, `DEFAULT_SETTINGS` |
+| `helpers/vaults.ts` | Owners for the Vaults slice: through the screens (`browserOwner`, real keys) or the API (`apiOwner`, random keys, `OwnerApi`), random vault bodies, `settleTemporaryPassword` |
 | `helpers/db.ts` | Database assertions and the one state no screen offers (a forced password change keeping the keys; e2e only) |
 | `scripts/run.sh` | Container entry: forward, wait for readiness, run, rotate, refresh the shared Allure results |
 | `artifacts/` | Run folders (2 kept) and the Allure dashboard's results/report (git-ignored) |

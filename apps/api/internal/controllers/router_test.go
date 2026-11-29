@@ -35,6 +35,10 @@ func accountRouter(out services.HealthOutputs, accounts *fakeAccounts, sessions 
 }
 
 func fullRouter(out services.HealthOutputs, accounts *fakeAccounts, sessions *fakeSessions, users *fakeUserAdmin, settings *fakeSettings) http.Handler {
+	return routerWith(out, accounts, sessions, users, settings, &fakeVaults{})
+}
+
+func routerWith(out services.HealthOutputs, accounts *fakeAccounts, sessions *fakeSessions, users *fakeUserAdmin, settings *fakeSettings, vaults *fakeVaults) http.Handler {
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	v := validation.New()
 	return NewRouter(RouterDeps{
@@ -45,6 +49,7 @@ func fullRouter(out services.HealthOutputs, accounts *fakeAccounts, sessions *fa
 		Account:       NewAuthController(accounts, v, httpx.NewClientAddressResolver("", nil), logger),
 		AdminUsers:    NewAdminUsersController(users, v, logger),
 		AdminSettings: NewAdminSettingsController(settings, v, logger),
+		Vaults:        NewVaultsController(vaults, settings, services.NewEventHub(nil, "test", logger), v, logger),
 		WebApp:        webApp,
 	})
 }

@@ -8,8 +8,11 @@ download. Everything is encrypted in the browser — the server stores and relay
 > cryptography; registration (the first account becomes the administrator, later ones wait for
 > approval unless automatic approval is on), sign-in with server sessions and database-backed rate
 > limits — the password never reaches the server; the Users and Settings pages for SuperAdmins
-> (temporary passwords are generated in the administrator's browser). Vaults, sharing, files,
-> retention and single sign-on arrive in the next steps.
+> (temporary passwords are generated in the administrator's browser); the owner's vaults — one
+> click creates a vault with its short link and password, rich-text blocks encrypted in the
+> browser and saved as you type, expiry up to 7 days after creation, live updates between the
+> owner's tabs and devices through server-sent events fanned out by PostgreSQL `LISTEN/NOTIFY`.
+> The viewer side, files, retention and single sign-on arrive in the next steps.
 
 ---
 

@@ -62,6 +62,12 @@ func Failure(w http.ResponseWriter, status int, code, message string) {
 	write(w, status, envelope{Status: statusError, Code: code, Message: message, Data: nil})
 }
 
+// FailureWithData writes an error envelope whose data carries details the client formats into its
+// message, e.g. `{limit}` of a limit error.
+func FailureWithData(w http.ResponseWriter, status int, code, message string, data any) {
+	write(w, status, envelope{Status: statusError, Code: code, Message: message, Data: data})
+}
+
 func write(w http.ResponseWriter, status int, body envelope) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)

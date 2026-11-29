@@ -9,6 +9,7 @@ import {
 } from "../../helpers/accounts";
 import { AdminApi, DEFAULT_SETTINGS, adminApi, apiSignIn } from "../../helpers/admin";
 import { query } from "../../helpers/db";
+import { settleTemporaryPassword } from "../../helpers/vaults";
 import { expect, test } from "../../fixtures/test";
 import { AuthPage } from "../../pages/AuthPage";
 import { OwnerPage } from "../../pages/OwnerPage";
@@ -200,22 +201,15 @@ test.describe("Administration — instance-wide settings and the last SuperAdmin
     await test.step("Two SuperAdmins deleting each other at the same moment leave exactly one", async () => {
       const b = await admin.create(uniqueEmail("admin-b"), "SuperAdmin");
       const c = await admin.create(uniqueEmail("admin-c"), "SuperAdmin");
-      const asB = new AdminApi(
-        api,
-        await apiSignIn(
-          await newApi({ clientAddress: newClientAddress() }),
-          b.user.email,
-          b.keys.authKey,
-        ),
-      );
-      const asC = new AdminApi(
-        api,
-        await apiSignIn(
-          await newApi({ clientAddress: newClientAddress() }),
-          c.user.email,
-          c.keys.authKey,
-        ),
-      );
+      // Each signs in and replaces its temporary password, which the server requires first.
+      const signedIn = async (who: typeof b) => {
+        const own = await newApi({ clientAddress: newClientAddress() });
+        const cookie = await apiSignIn(own, who.user.email, who.keys.authKey);
+        await settleTemporaryPassword(own, cookie, who.keys.authKey);
+        return new AdminApi(api, cookie);
+      };
+      const asB = await signedIn(b);
+      const asC = await signedIn(c);
       // Leave b and c as the only SuperAdmins.
       expect((await asB.update(ADMIN.email, { role: "Standard" })).role).toBe("Standard");
 

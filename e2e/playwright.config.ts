@@ -42,6 +42,8 @@ export default defineConfig({
       name: "instance-wide",
       testMatch: /.*\.serial\.spec\.ts/,
       fullyParallel: false,
+      // One worker: two serial files in parallel would overwrite each other's settings.
+      workers: 1,
       use: { ...devices["Desktop Chrome"], locale: "en-GB" },
       dependencies: ["api", "chromium"],
     },

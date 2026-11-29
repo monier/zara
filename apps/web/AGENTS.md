@@ -27,7 +27,16 @@ changePassword}`); it revalidates the account with `GET /auth/me` on start, so p
 - Routing is path-based on the History API (`services/navigation.ts`, `hooks/usePath.ts`); the
   guard `allowedPath` in `App.tsx` decides where each auth state may be. Gate UI on
   `hasPermission(account, code)` (`services/permissions.ts`), never on a role name.
-- All `fetch` goes through `services/api/client.ts` (adds `X-Zara-Csrf: 1` on writes).
+- All `fetch` goes through `services/api/client.ts` (adds `X-Zara-Csrf: 1` on writes); the one
+  exception is the owner stream, an `EventSource` in `hooks/useVaultStream.ts`.
+- Vaults: the flows live in `services/vaults.ts` (create with the full share material, open with
+  the account key, seal/open text blocks — AAD = canonical vault ID ‖ item id ‖ rev). The rich
+  text editor is Tiptap (StarterKit with underline and link; `@tiptap/extensions` for the
+  placeholder), only in the lazily loaded `pages/VaultPage.tsx` chunk, with `injectCSS: false`
+  (the CSP forbids inline styles; editor styles are in `index.css`). Content is always a Tiptap
+  JSON document, never HTML; links are limited to `http`, `https` and `mailto`. Saves go through
+  `services/textSaver.ts` (400 ms debounce, flush on hide/close, revision conflicts re-based).
+  Live events are applied in seq order; a gap or a differing `hello` reloads the vault.
 - Crypto unit tests run in the Vitest `node` environment (`// @vitest-environment node`): WebCrypto
   and `Blob` come from Node, IndexedDB from `fake-indexeddb`.
 

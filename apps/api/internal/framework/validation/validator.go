@@ -31,6 +31,7 @@ type Validator struct {
 // New returns a validator with the shared rules registered:
 //
 //	b64url=N  base64url without padding (RFC 4648 §5) decoding to exactly N bytes
+//	sealed=N  base64url of an AES-GCM sealed value: nonce 12 ‖ ciphertext ‖ tag 16, at most N bytes
 func New() *Validator {
 	v := validator.New(validator.WithRequiredStructEnabled())
 	v.RegisterTagNameFunc(func(field reflect.StructField) string {
@@ -42,6 +43,9 @@ func New() *Validator {
 	})
 	if err := v.RegisterValidation("b64url", base64URLOfLength); err != nil {
 		panic(err) // programmer error: the rule name is fixed
+	}
+	if err := v.RegisterValidation("sealed", sealedOfAtMost); err != nil {
+		panic(err)
 	}
 	return &Validator{validate: v}
 }
@@ -81,4 +85,16 @@ func base64URLOfLength(fl validator.FieldLevel) bool {
 	}
 	decoded, err := DecodeBase64URL(fl.Field().String())
 	return err == nil && len(decoded) == want
+}
+
+// SealedOverhead is the size of an AES-GCM sealed value with an empty plaintext: nonce and tag.
+const SealedOverhead = 12 + 16
+
+func sealedOfAtMost(fl validator.FieldLevel) bool {
+	most, err := strconv.Atoi(fl.Param())
+	if err != nil {
+		return false
+	}
+	decoded, err := DecodeBase64URL(fl.Field().String())
+	return err == nil && len(decoded) >= SealedOverhead && len(decoded) <= most
 }

@@ -1,7 +1,7 @@
 {
   "name": "zara-web",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.5.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,6 +12,11 @@
     "format": "prettier --write ."
   },
   "dependencies": {
+    "@tiptap/core": "3.34.0",
+    "@tiptap/extensions": "3.34.0",
+    "@tiptap/pm": "3.34.0",
+    "@tiptap/react": "3.34.0",
+    "@tiptap/starter-kit": "3.34.0",
     "hash-wasm": "4.13.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"

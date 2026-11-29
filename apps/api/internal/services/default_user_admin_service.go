@@ -169,8 +169,11 @@ func (s *DefaultUserAdminService) Delete(ctx context.Context, actor, id pgtype.U
 		if sameID(actor, id) {
 			return ErrSelfAction
 		}
-		// Sessions go with the row (ON DELETE CASCADE). The vault work deletes the account's vaults
-		// and their chunks here as well.
+		// The account's vaults go first, so their open streams are told (vault.gone); sessions go
+		// with the row (ON DELETE CASCADE). File chunks, once they exist, are removed here too.
+		if _, err := deleteVaultsOfOwner(ctx, q, id); err != nil {
+			return err
+		}
 		if err := q.DeleteUser(ctx, id); err != nil {
 			return fmt.Errorf("delete user: %w", err)
 		}
@@ -217,8 +220,11 @@ func (s *DefaultUserAdminService) ResetPassword(ctx context.Context, in ResetPas
 		if err := q.DeleteUserSessions(ctx, in.ID); err != nil {
 			return fmt.Errorf("revoke sessions: %w", err)
 		}
-		// The old account key is gone: the vault work deletes the account's vaults here as well
-		// (plan assumption A-4).
+		// The old account key is gone, so nothing wrapped under it can be opened again: the
+		// account's vaults are deleted (plan assumption A-4).
+		if _, err := deleteVaultsOfOwner(ctx, q, in.ID); err != nil {
+			return err
+		}
 		last, err := s.isLastAdministrator(ctx, q, updated)
 		if err != nil {
 			return err

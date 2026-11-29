@@ -134,6 +134,89 @@ export const strings = {
   vaults: {
     title: "Vaults",
     empty: "No vaults yet.",
+    newVault: "New vault",
+    creating: "Creating…",
+    emptyHint:
+      "A vault gets a link and a password right away. It expires on its own unless you change it.",
+    listLabel: "Your vaults",
+    items: (n: number) => `${n} item${n === 1 ? "" : "s"}`,
+    unreadable: "Unreadable vault",
+    open: (name: string) => `Open ${name}`,
+  },
+
+  vault: {
+    back: "← Vaults",
+    backLabel: "Back to vaults",
+    name: "Vault name",
+    loading: "Opening the vault…",
+    unavailable: "This vault is no longer available.",
+    unavailableHint: "It may have expired or been deleted.",
+    blocksLabel: "Content",
+    textBlock: (n: number) => `Text block ${n}`,
+    placeholder: "Write something…",
+    addText: "+ Text",
+    remove: "Remove",
+    removeLabel: (n: number) => `Remove text block ${n}`,
+    moveUp: "↑",
+    moveUpLabel: (n: number) => `Move text block ${n} up`,
+    moveDown: "↓",
+    moveDownLabel: (n: number) => `Move text block ${n} down`,
+    noBlocks: "No blocks yet. Add one below.",
+    toolbar: "Formatting",
+    tools: {
+      bold: "Bold",
+      italic: "Italic",
+      underline: "Underline",
+      heading: "Heading",
+      bulletList: "Bulleted list",
+      orderedList: "Numbered list",
+      code: "Code",
+      link: "Link",
+    },
+    linkPrompt: "Link address (https://, http:// or mailto:)",
+    linkAddress: "Link address",
+    linkApply: "Apply",
+    linkRemove: "Remove link",
+    linkCancel: "Cancel",
+    linkInvalid: "Use an address starting with https://, http:// or mailto:.",
+    saving: "Saving…",
+    saved: "Saved",
+    saveFailed: "Not saved. Retrying…",
+    side: "Sharing",
+    link: "Link",
+    copy: "Copy",
+    copyLink: "Copy link",
+    copyPassword: "Copy password",
+    copied: (what: string) => `${what} copied.`,
+    linkHint: "Short enough to type. Hyphens are optional.",
+    password: "Password",
+    rotate: "Rotate",
+    rotateLater: "Changing the password arrives with sharing.",
+    passwordHint: "Send the link and the password separately.",
+    expires: "Expires",
+    deletedIn: (left: string) => `Deleted in ${left}`,
+    changeExpiry: "Change expiry",
+    expiryChoose: "Change…",
+    expiryIn: (label: string) => `In ${label}`,
+    expiryLatest: (when: string) => `Latest allowed (${when})`,
+    expiryChanged: "Expiry changed.",
+    durations: {
+      1: "1 hour",
+      5: "5 hours",
+      12: "12 hours",
+      24: "1 day",
+      72: "3 days",
+    } as Record<number, string>,
+    viewingNow: "Viewing now",
+    failedAttempts: "Failed attempts",
+    onThisPassword: "On this password",
+    delete: "Delete vault now",
+    confirmDelete: {
+      title: "Delete this vault?",
+      body: "The vault, its link and everything in it are deleted for everyone at once. This can't be undone.",
+      action: "Delete vault",
+    },
+    cancel: "Cancel",
   },
 
   /** Messages for API error codes (runner api-conventions → Frontend translation requirement). */
@@ -159,10 +242,38 @@ export const strings = {
     ACCOUNT_PENDING: "Approve or reject this registration first.",
     NOT_PASSWORD_ACCOUNT: "This account does not sign in with a password.",
     EMAIL_TAKEN: "Another account already has this email.",
+    PASSWORD_CHANGE_REQUIRED: "Choose a new password before you continue.",
+    TAG_TAKEN: "This link was already taken. Please try again.",
+    ITEM_EXISTS: "This block exists already.",
+    REVISION_CONFLICT: "This block changed elsewhere meanwhile.",
+    ITEM_ORDER_MISMATCH: "The blocks changed elsewhere meanwhile.",
+    EXPIRY_IN_PAST: "The expiry must be in the future.",
+    MISSING_ACCOUNT_KEY: "Sign in again to unlock your vaults on this device.",
   } as Record<string, string>,
+
+  /** Messages for limit errors; the API sends the limit in `data.limit` (plan section 9.1). */
+  limitErrors: {
+    TEXT_TOO_LARGE: (limit: number) => `A text block can hold at most ${formatBytes(limit)}.`,
+    TOO_MANY_ITEMS: (limit: number) => `A vault can hold at most ${limit} items.`,
+    VAULT_TOO_LARGE: (limit: number) => `A vault can hold at most ${formatBytes(limit)} in total.`,
+    LIFETIME_TOO_LONG: (limit: number) =>
+      `A vault can last at most ${limit} hours after its creation.`,
+  } as Record<string, (limit: number) => string>,
 } as const;
 
+/** Byte counts as the limits are set: whole GiB or MiB when exact. */
+export function formatBytes(n: number): string {
+  const MiB = 1024 ** 2;
+  const GiB = 1024 ** 3;
+  if (n >= GiB && n % GiB === 0) return `${n / GiB} GiB`;
+  if (n >= MiB && n % MiB === 0) return `${n / MiB} MiB`;
+  return `${n} bytes`;
+}
+
 /** The message for an error code, falling back to the generic one. */
-export function errorMessage(code: string): string {
+export function errorMessage(code: string, data?: unknown): string {
+  const limit = (data as { limit?: unknown } | null | undefined)?.limit;
+  const format = strings.limitErrors[code];
+  if (format && typeof limit === "number") return format(limit);
   return strings.errors[code] ?? strings.errors.INTERNAL_SERVER_ERROR;
 }

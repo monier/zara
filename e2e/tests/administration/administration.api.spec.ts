@@ -8,6 +8,7 @@ import {
 } from "../../helpers/accounts";
 import { AdminApi, adminApi, apiSignIn, randomKeyMaterial } from "../../helpers/admin";
 import { query } from "../../helpers/db";
+import { settleTemporaryPassword } from "../../helpers/vaults";
 import { expect, test } from "../../fixtures/test";
 
 // @api: authorisation of every administration route, and the server's own validation and guards
@@ -132,11 +133,10 @@ test.describe("Administration — authorisation and guards @api", () => {
           status: "active",
           mustChangePassword: true,
         });
-        const cookie = await apiSignIn(
-          await newApi({ clientAddress: newClientAddress() }),
-          email,
-          keys.authKey,
-        );
+        const own = await newApi({ clientAddress: newClientAddress() });
+        const cookie = await apiSignIn(own, email, keys.authKey);
+        // The server holds a temporary password on the change step: replace it first.
+        await settleTemporaryPassword(own, cookie, keys.authKey);
         return { user, keys, admin: new AdminApi(api, cookie) };
       });
 

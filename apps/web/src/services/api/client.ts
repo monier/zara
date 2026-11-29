@@ -10,6 +10,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** The error's details, e.g. `{ limit }` of a limit error. */
+    readonly data: unknown = null,
   ) {
     super(message);
     this.name = "ApiError";
@@ -36,6 +38,8 @@ export function setSessionEndedHandler(handler: (() => void) | null): void {
 export interface RequestOptions {
   /** True for calls that need the session; a `401` then means the session ended. */
   session?: boolean;
+  /** Lets the request finish after the page is hidden or closed (small bodies only, < 64 KiB). */
+  keepalive?: boolean;
 }
 
 /** Sends one API request and returns the envelope's `data`, or throws `ApiError`. */
@@ -55,6 +59,7 @@ export async function apiRequest<T>(
       method,
       headers,
       credentials: "same-origin",
+      keepalive: options.keepalive,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
@@ -74,5 +79,6 @@ export async function apiRequest<T>(
     response.status,
     envelope?.code ?? "INTERNAL_SERVER_ERROR",
     envelope?.message ?? "Unexpected answer.",
+    envelope?.data ?? null,
   );
 }

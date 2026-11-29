@@ -71,12 +71,21 @@ func (m *AuthMiddleware) RequireSession(next http.Handler) http.Handler {
 
 // RequirePermission answers 401 without a session and 403 unless the caller's effective
 // permissions satisfy code under services.HasPermission (Global-ReadWrite passes every check).
+//
+// It also holds an account flagged "must change password" on that step, on the server: every
+// permission-guarded route (vaults, administration) answers 403 PASSWORD_CHANGE_REQUIRED until the
+// temporary password is replaced. Only GET /auth/me, PUT /auth/keys and POST /auth/logout — which
+// need a session, not a permission — stay open to it.
 func (m *AuthMiddleware) RequirePermission(code string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			principal, ok := principalFrom(r.Context())
 			if !ok {
 				httpx.Failure(w, http.StatusUnauthorized, httpx.CodeUnauthorized, "Sign in to continue.")
+				return
+			}
+			if principal.MustChangePassword {
+				httpx.Failure(w, http.StatusForbidden, CodePasswordChangeRequired, "Choose a new password before you continue.")
 				return
 			}
 			if !services.HasPermission(principal.Permissions, code) {

@@ -21,7 +21,9 @@ graph TD
     E2E["e2e runner (Playwright)<br/>ephemeral zara-e2e project"]
 
     Browser -- "same origin: HTML, assets, JSON" --> API
+    API -. "server-sent events (owner stream)" .-> Browser
     API -- "pgx pool, search_path=zara" --> DB
+    DB -. "NOTIFY zara.vault_events → every instance" .-> API
     Adminer --> DB
     E2E -- "localhost:5600 → api:8080" --> API
     E2E -. "assertions only (zara_e2e)" .-> DB
@@ -58,6 +60,31 @@ graph TD
   are read through one typed accessor on every request (automatic approval drives registration
   directly; the limits are enforced by the vault routes as they arrive). The header shows Users
   (with the pending count) and Settings only to `Global-ReadWrite`.
+- Vaults (`/api/v1/vaults/*`, `Vault-Read` for reads and the stream, `Vault-Write` for changes,
+  ownership in the service — another person's vault, a SuperAdmin's view included, is `404`):
+  "New vault" runs entirely in the browser — a random 8-character vault ID and 6-character
+  password, a new vault key wrapped under the account key, the tag and share material derived
+  from the ID (one Argon2id run), the owner's sealed copies of the name, ID and password — and
+  sends only that; a tag collision (`409 TAG_TAKEN`) draws another ID. Items are text blocks
+  (Tiptap JSON sealed under the vault key, AAD = vault ID ‖ item id ‖ rev) saved 400 ms after the
+  last keystroke and flushed when the tab is hidden, with an optimistic `rev` (`409
+  REVISION_CONFLICT`). Expiry defaults to `vault.defaultLifetimeHours`, can be changed any time
+  up to `max_expires_at` (creation + `vault.maxLifetimeHours`, never above 7 days), and an
+  expired vault is absent from every route. Limits (`limits.textItemBytes`,
+  `limits.itemsPerVault`, `limits.vaultBytes`) are enforced with the vault row locked; their
+  errors carry `data.limit`. The vault page (Tiptap) is a lazily loaded chunk.
+- Live updates: every vault change increments `vaults.seq` and issues `NOTIFY` on
+  `<schema>.vault_events` in the same transaction. Each instance holds one listening connection
+  (`services.EventHub`) and forwards to its open streams of that vault. `GET
+  /vaults/{id}/events` (SSE) starts with `hello {seq}` read from the database, then sends
+  `item.upserted`, `item.deleted`, `items.reordered`, `vault.updated`, `vault.gone` (ids and seq,
+  never content) and `sync` when events may have been missed; every 20 s it re-checks the session
+  and the vault and sends a keep-alive comment. The browser fetches what an event names, and
+  reloads the vault when a seq is skipped or a (re)connection's `hello` differs from its last seq.
+- An account flagged "must change password" is refused by the server (`403
+  PASSWORD_CHANGE_REQUIRED`) on every permission-guarded route — vaults and administration —
+  until it replaces its temporary password; only `GET /auth/me`, `PUT /auth/keys` and `POST
+  /auth/logout` stay open to it.
 - Rate limits (register 5/hour, failed sign-ins 10/15 min, prelogin 30/10 min, per client address)
   are counted in `rate_events`. The client address is the connection peer, or the right-most entry
   of `TRUSTED_PROXY_HEADER` when the peer is inside `TRUSTED_PROXY_CIDRS`.
@@ -65,6 +92,5 @@ graph TD
   in process memory — settings included) and `api-race` (its own empty schema, for the
   first-account race). Scenarios that change instance-wide state (automatic approval, limits, the
   last SuperAdmin) run last and alone, in the Playwright project `instance-wide`.
-- Planned (later drafts): ciphertext-only vault storage in PostgreSQL and a shared blob volume
-  (`BLOB_DIR`); server-sent events fanned out through PostgreSQL `LISTEN/NOTIFY`; River periodic
-  retention jobs; an `oidc-simulator` app (port 5601) for single sign-on in development and e2e.
+- Planned (later drafts): the viewer side (`/share/*`, password rules, rotation); file chunks on a
+  shared blob volume (`BLOB_DIR`); River periodic retention jobs; an `oidc-simulator` app (port 5601) for single sign-on in development and e2e.

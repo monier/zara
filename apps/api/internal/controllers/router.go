@@ -20,6 +20,8 @@ type RouterDeps struct {
 	AdminUsers *AdminUsersController
 	// AdminSettings serves the instance settings (plan section 9.1).
 	AdminSettings *AdminSettingsController
+	// Vaults serves the owner routes and the owner stream (plan sections 5 and 7).
+	Vaults *VaultsController
 	// WebApp serves the built single-page app for every path outside /api.
 	WebApp http.Handler
 }
@@ -28,7 +30,9 @@ type RouterDeps struct {
 // answering unknown routes with the envelope) and the web app everywhere else.
 //
 // Access: health, readiness and config are public; prelogin, register and login are public but
-// rate-limited; every other route needs a session, and administration needs Global-ReadWrite.
+// rate-limited; every other route needs a session; vaults need Vault-Read / Vault-Write (and are
+// the owner's own), administration needs Global-ReadWrite. An account that must change its password
+// reaches only /auth/me, /auth/keys and /auth/logout.
 // Every write needs the anti-forgery header (httpx.CSRFHeader).
 func NewRouter(deps RouterDeps) http.Handler {
 	root := chi.NewRouter()
@@ -61,6 +65,27 @@ func NewRouter(deps RouterDeps) http.Handler {
 				})
 
 				authed.With(deps.Auth.RequireSession).Get("/auth/me", deps.Account.Me)
+
+				// Owner routes: Vault-Read for reads, Vault-Write for changes; ownership is the service's.
+				// Plan section 5's PATCH /vaults/{id} is PUT (name and expiry together).
+				authed.Route("/vaults", func(vaults chi.Router) {
+					read := deps.Auth.RequirePermission(services.PermissionVaultRead)
+					write := deps.Auth.RequirePermission(services.PermissionVaultWrite)
+					vaults.With(read).Get("/", deps.Vaults.List)
+					vaults.With(read).Get("/{id}", deps.Vaults.Get)
+					vaults.With(read).Get("/{id}/events", deps.Vaults.Events)
+					vaults.With(read).Get("/{id}/items/{itemId}", deps.Vaults.GetItem)
+					vaults.Group(func(writes chi.Router) {
+						writes.Use(write, httpx.RequireCSRFHeader)
+						writes.Post("/", deps.Vaults.Create)
+						writes.Put("/{id}", deps.Vaults.Update)
+						writes.Delete("/{id}", deps.Vaults.Delete)
+						writes.Post("/{id}/items", deps.Vaults.CreateItem)
+						writes.Put("/{id}/items/order", deps.Vaults.ReorderItems)
+						writes.Put("/{id}/items/{itemId}", deps.Vaults.UpdateItem)
+						writes.Delete("/{id}/items/{itemId}", deps.Vaults.DeleteItem)
+					})
+				})
 
 				// Administration: Global-ReadWrite on every route; writes also need the anti-forgery
 				// header. Plan section 5's PATCH routes are PUT (full replacement).

@@ -14,7 +14,8 @@ The runner's `stacks/e2e.md` applies in full; this file adds the repository's sp
   (`*.api.spec.ts`) and `chromium` (the other `*.ui.spec.ts`) depend on it and run in parallel.
   `instance-wide` (`*.serial.spec.ts`, serial mode) runs after both, alone: any scenario that
   changes instance-wide state (settings, "only one SuperAdmin left") goes there and restores what
-  it changed (`DEFAULT_SETTINGS`). Parallel scenarios only touch accounts they create.
+  it changed (`DEFAULT_SETTINGS`). That project runs with one worker, so two serial files never
+  overlap. Parallel scenarios only touch accounts they create.
 - **Instances.** `api` (main), `api-peer` (same database: "another instance / a restart"),
   `api-race` (own empty schema `<DB_SCHEMA>_race`), reached as `E2E_PEER_URL` / `E2E_RACE_URL`.
 - **Client addresses.** Every test gets its own random `X-Forwarded-For` (`clientAddress` fixture,
@@ -26,6 +27,11 @@ The runner's `stacks/e2e.md` applies in full; this file adds the repository's sp
   key; `newActor` opens a second browser context with its own address and video. Approve, disable
   or create accounts through it (or through the Users page when that is the scenario's intent),
   never through the database.
+- **Vault helper.** `helpers/vaults.ts`: `browserOwner` (registered through the screens, approved,
+  real keys — vaults open in that browser), `apiOwner` / `OwnerApi` (random key material, for
+  server rules and the live stream; the stream is read with Node's `fetch`, also against
+  `E2E_PEER_URL`), `settleTemporaryPassword` (an account created by the SuperAdmin must replace
+  its temporary password before the server serves it anything else).
 - **Database helper.** `helpers/db.ts` (`E2E_DATABASE_URL`): assertions on what the server stores
   (`columnsContaining`) and states no screen can set (`setAccountState`, used only for a forced
   password change that keeps the keys). Register through the UI (`pages/AuthPage.ts`) when the
@@ -35,7 +41,8 @@ The runner's `stacks/e2e.md` applies in full; this file adds the repository's sp
   slice (`Foundation`, `Accounts`, `Administration`, `Vaults`, `Sharing`, `Files`, `Retention`,
   `Single sign-on`, `Resilience`), in `tests/<slice>/`. Numbering is continuous across the slice's
   spec files (`Foundation`: 01–04 `@ui`, 05–08 `@api`; `Accounts`: 01–07 `@ui`, 08–10 `@api`;
-  `Administration`: 01–08 `@ui`, 09–10 `@api`, 11–13 `instance-wide`). The artifact-storage contract sits under
+  `Administration`: 01–08 `@ui`, 09–10 `@api`, 11–13 `instance-wide`; `Vaults`: 01–07 `@ui`,
+  08–14 `@api`, 15 `instance-wide`). The artifact-storage contract sits under
   `Operations` › `Test artifacts`.
 - **Fixtures.** `fixtures/test.ts`: `snap` (step screenshot into the run folder), `api` / `newApi`
   (request contexts logging every call to `logs/api/`), `clientAddress`, `expectAccessible` (axe,

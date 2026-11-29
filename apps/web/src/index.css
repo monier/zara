@@ -13,3 +13,84 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* The rich-text editor (Tiptap / ProseMirror). Tiptap's own style injection is off: the CSP allows
+   no inline style, so ProseMirror's required rules and the content styles live here. */
+.ProseMirror {
+  position: relative;
+  word-wrap: break-word;
+  white-space: pre-wrap;
+  white-space: break-spaces;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0;
+  overflow-wrap: anywhere;
+}
+.ProseMirror pre {
+  white-space: pre-wrap;
+}
+.ProseMirror-hideselection *::selection {
+  background: transparent;
+}
+.ProseMirror-hideselection {
+  caret-color: transparent;
+}
+.ProseMirror-gapcursor {
+  display: none;
+  pointer-events: none;
+  position: absolute;
+}
+.ProseMirror-focused .ProseMirror-gapcursor {
+  display: block;
+}
+
+.zara-rt p,
+.zara-rt ul,
+.zara-rt ol,
+.zara-rt pre {
+  margin: 0.4em 0;
+}
+.zara-rt h2 {
+  margin: 0.4em 0;
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+.zara-rt ul {
+  list-style: disc;
+  padding-left: 1.4em;
+}
+.zara-rt ol {
+  list-style: decimal;
+  padding-left: 1.4em;
+}
+.zara-rt pre {
+  border-radius: 0.5rem;
+  background: var(--color-stone-100);
+  padding: 0.5em 0.75em;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.875rem;
+}
+.zara-rt code {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+.zara-rt a {
+  color: var(--color-teal-700);
+  text-decoration: underline;
+}
+.zara-rt p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+  color: var(--color-stone-600);
+}
+@media (prefers-color-scheme: dark) {
+  .zara-rt pre {
+    background: var(--color-stone-800);
+  }
+  .zara-rt a {
+    color: var(--color-teal-400);
+  }
+  .zara-rt p.is-editor-empty:first-child::before {
+    color: var(--color-stone-300);
+  }
+}
