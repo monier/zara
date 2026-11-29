@@ -34,6 +34,12 @@ graph TD
 - The API applies its migrations at start (goose, then River), in the background with retries;
   `/api/v1/ready` answers `503` until they are done and PostgreSQL answers.
 - Every response carries the security headers of `.agents/context/standards/security.md`.
+- Browser cryptography lives in `apps/web/src/services/crypto/` (pure functions, no React):
+  Argon2id (`hash-wasm`, loaded on demand as its own chunk) for the passphrase and the vault ID;
+  WebCrypto AES-256-GCM, HKDF-SHA-256 and HMAC-SHA-256 for everything else; non-extractable keys
+  kept across reloads in the IndexedDB database `zara-keys`. The layouts (labels, nonces, AAD,
+  wrapped-key format) are documented at the top of each file there. Nothing it produces reaches
+  the server except ciphertext, the auth key, the tag, the verifier and public salts.
 - Planned (later drafts): ciphertext-only vault storage in PostgreSQL and a shared blob volume
   (`BLOB_DIR`); server-sent events fanned out through PostgreSQL `LISTEN/NOTIFY`; River periodic
   retention jobs; an `oidc-simulator` app (port 5601) for single sign-on in development and e2e.

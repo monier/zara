@@ -11,7 +11,7 @@ tokoui, D-6 no i18next). Repository specifics:
 | Styling | Tailwind utilities, system font stack, light and dark from `prefers-color-scheme`, `prefers-reduced-motion` honoured |
 | Crypto | `src/services/crypto/` — pure functions, no React import; WebCrypto plus `hash-wasm` (Argon2id) loaded on demand |
 | Lint | ESLint flat config with `typescript-eslint` strict and `react-hooks/exhaustive-deps` as an error; Prettier |
-| Tests | Vitest + React Testing Library (jsdom) |
+| Tests | Vitest + React Testing Library (jsdom); crypto tests in the `node` environment with `fake-indexeddb` and the fixed vectors of `src/services/crypto/vectors.ts` |
 | Build | `dist/` with hashed asset names, no inline asset; staged into `apps/api/web-dist` by the root Makefile |
 
 `index.html` stays as it is: `charset`, `viewport`, the neutral favicon link and

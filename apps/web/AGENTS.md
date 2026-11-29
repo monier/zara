@@ -13,7 +13,13 @@ The root `AGENTS.md` applies in full. This file adds only what is specific to th
 - `index.html` `<head>` holds only `charset`, `viewport`, `<title>Zara</title>` and asset links
   (root rule: neutral metadata). Never add a description, keywords, manifest, Open Graph or Twitter tag.
 - No request to another origin, no inline script or style: the API's CSP forbids both.
-- All cryptography will live in `src/services/crypto/` as pure functions with no React import.
+- All cryptography lives in `src/services/crypto/` as pure functions with no React import; import
+  it through `src/services/crypto/index.ts`. Never add a crypto dependency beyond `hash-wasm`
+  (Argon2id), never write a primitive by hand, and never change a label, nonce or AAD layout
+  without regenerating `vectors.ts` with `scripts/generate-crypto-vectors.mjs` (vaults already
+  stored would no longer open).
+- Crypto unit tests run in the Vitest `node` environment (`// @vitest-environment node`): WebCrypto
+  and `Blob` come from Node, IndexedDB from `fake-indexeddb`.
 
 ## Context
 

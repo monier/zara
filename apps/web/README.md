@@ -25,7 +25,12 @@ src/
   main.tsx        entry — mounts <App />
   App.tsx         root component
   pages/          one file per screen
+  services/
+    crypto/       browser cryptography (Argon2id, AES-GCM, HKDF, HMAC), key store — see index.ts
   strings.ts      every user-facing string (English only)
   index.css       Tailwind entry; system fonts only
   test/setup.ts   test setup
+  test/bytes.ts   byte helpers for tests
+scripts/
+  generate-crypto-vectors.mjs   regenerates src/services/crypto/vectors.ts with node:crypto
 ```
