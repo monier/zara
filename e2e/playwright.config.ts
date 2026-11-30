@@ -51,5 +51,15 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"], locale: "en-GB" },
       dependencies: ["api", "chromium"],
     },
+    // Real restarts of the API instances (helpers/control.ts) and the run's summaries: last of all,
+    // alone, one test at a time, so a restart never cuts another scenario.
+    {
+      name: "resilience",
+      testMatch: /.*\.restart\.spec\.ts/,
+      fullyParallel: false,
+      workers: 1,
+      use: { ...devices["Desktop Chrome"], locale: "en-GB" },
+      dependencies: ["instance-wide"],
+    },
   ],
 });

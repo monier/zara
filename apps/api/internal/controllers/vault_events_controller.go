@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"zara/api/internal/framework/httpx"
 	"zara/api/internal/services"
 )
 
@@ -52,6 +53,7 @@ func (c *VaultsController) Events(w http.ResponseWriter, r *http.Request) {
 	send := func(kind string, event services.VaultEvent) bool {
 		event.Type = kind
 		data, _ := json.Marshal(event)
+		// nosemgrep: go.lang.security.audit.xss.no-fprintf-to-responsewriter.no-fprintf-to-responsewriter -- a text/event-stream frame (nosniff is set), not HTML: kind is one of the fixed event names and data is json.Marshal output
 		if _, err := fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", event.Seq, kind, data); err != nil {
 			return false
 		}
@@ -64,7 +66,7 @@ func (c *VaultsController) Events(w http.ResponseWriter, r *http.Request) {
 			return false
 		}
 		if err != nil {
-			c.logger.WarnContext(ctx, "vault stream check failed", slog.String("error", err.Error()))
+			httpx.LogFailure(ctx, c.logger, slog.LevelWarn, "vault stream check failed", err)
 			return true
 		}
 		return send(kind, services.VaultEvent{VaultID: uuidText(id), Seq: seq})

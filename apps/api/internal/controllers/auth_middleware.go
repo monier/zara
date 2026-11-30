@@ -47,7 +47,7 @@ func (m *AuthMiddleware) Authenticate(next http.Handler) http.Handler {
 			return
 		}
 		if err != nil {
-			m.logger.ErrorContext(r.Context(), "session lookup failed", slog.String("error", err.Error()))
+			httpx.LogFailure(r.Context(), m.logger, slog.LevelError, "session lookup failed", err)
 			httpx.Failure(w, http.StatusServiceUnavailable, httpx.CodeServiceUnavailable, "Please try again in a moment.")
 			return
 		}

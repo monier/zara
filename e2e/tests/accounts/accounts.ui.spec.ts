@@ -248,6 +248,8 @@ test.describe("Accounts — registration, sign-in and sessions @ui", () => {
 
   test("06 An account told to change its password does so before anything else, and keeps its keys", async ({
     page,
+    browser,
+    newApi,
     snap,
     expectAccessible,
   }) => {
@@ -259,7 +261,11 @@ test.describe("Accounts — registration, sign-in and sessions @ui", () => {
     await test.step("An account flagged to change its password is held on that step", async () => {
       await auth.register(email, PASSWORD);
       await expect(owner.pendingHeading).toBeVisible({ timeout: 15_000 });
-      await setAccountState(email, { status: "active", mustChangePassword: true });
+      // Approved through the administration; only the flag is set in the database, because no
+      // administration action forces a password change while keeping the keys (a reset replaces
+      // them), and keeping them is this scenario's point.
+      await (await adminApi(browser, await newApi())).approve(email);
+      await setAccountState(email, { mustChangePassword: true });
       await page.reload();
       await expect(owner.changePasswordHeading).toBeVisible();
       await owner.goto("/");

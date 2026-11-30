@@ -203,7 +203,7 @@ func (c *ShareController) Events(w http.ResponseWriter, r *http.Request) {
 		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if err := c.shares.CloseStream(closeCtx, session, streamID); err != nil {
-			c.logger.WarnContext(closeCtx, "viewer stream close failed", slog.String("error", err.Error()))
+			httpx.LogFailure(closeCtx, c.logger, slog.LevelWarn, "viewer stream close failed", err)
 		}
 	}()
 
@@ -216,6 +216,7 @@ func (c *ShareController) Events(w http.ResponseWriter, r *http.Request) {
 	send := func(kind string, event services.VaultEvent) bool {
 		event.Type, event.VaultID, event.Share = kind, vaultID, nil
 		data, _ := json.Marshal(event)
+		// nosemgrep: go.lang.security.audit.xss.no-fprintf-to-responsewriter.no-fprintf-to-responsewriter -- a text/event-stream frame (nosniff is set), not HTML: kind is one of the fixed event names and data is json.Marshal output
 		if _, err := fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", event.Seq, kind, data); err != nil {
 			return false
 		}
@@ -272,7 +273,7 @@ func (c *ShareController) Events(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if err := c.shares.TouchStream(ctx, streamID); err != nil {
-				c.logger.WarnContext(ctx, "viewer stream refresh failed", slog.String("error", err.Error()))
+				httpx.LogFailure(ctx, c.logger, slog.LevelWarn, "viewer stream refresh failed", err)
 			}
 			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil || controller.Flush() != nil {
 				return
@@ -306,7 +307,7 @@ func (c *ShareController) fail(w http.ResponseWriter, r *http.Request, err error
 	case errors.Is(err, services.ErrRateLimited):
 		httpx.Failure(w, http.StatusTooManyRequests, httpx.CodeTooManyRequests, messageRateLimited)
 	default:
-		c.logger.ErrorContext(r.Context(), "share request failed", slog.String("error", err.Error()))
+		httpx.LogFailure(r.Context(), c.logger, slog.LevelError, "share request failed", err)
 		httpx.Failure(w, http.StatusInternalServerError, httpx.CodeInternalServerError, "Something went wrong. Please try again.")
 	}
 }

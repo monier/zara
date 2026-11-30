@@ -35,6 +35,7 @@ export {
   type LinkKeys,
   type ShareMaterial,
 } from "./share";
+export { sha256OfBlob } from "./digest";
 export {
   DEFAULT_CHUNK_SIZE,
   createFileManifest,

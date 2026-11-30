@@ -58,6 +58,6 @@ func (c *AdminSettingsController) fail(w http.ResponseWriter, r *http.Request, e
 		httpx.Failure(w, http.StatusBadRequest, httpx.CodeValidationError, message+".")
 		return
 	}
-	c.logger.ErrorContext(r.Context(), "settings request failed", slog.String("error", err.Error()))
+	httpx.LogFailure(r.Context(), c.logger, slog.LevelError, "settings request failed", err)
 	httpx.Failure(w, http.StatusInternalServerError, httpx.CodeInternalServerError, "Something went wrong. Please try again.")
 }

@@ -21,6 +21,9 @@ graph TD
     Allure["Allure dashboard :2601<br/>(dev tool)"]
     E2E["e2e runner (Playwright)<br/>ephemeral zara-e2e project"]
     SIM["oidc-simulator :5601<br/>dev and e2e only, never deployed"]
+    PEER["api-peer (e2e)<br/>second instance, same schema"]
+    PROXY["proxy (e2e, Caddy)<br/>round robin over api + api-peer"]
+    CTRL["e2e-control.sh (host, e2e only)<br/>restarts, log capture"]
 
     Browser -- "same origin: HTML, assets, JSON" --> API
     API -. "server-sent events (owner and viewer streams)" .-> Browser
@@ -30,6 +33,13 @@ graph TD
     Browser -- "SSO: sign-in page (navigation)" --> SIM
     API -- "SSO: discovery, token, keys (server to provider)" --> SIM
     E2E -- "localhost:5600 → api:8080" --> API
+    E2E -- "localhost:5610 → api-peer" --> PEER
+    E2E -- "localhost:5620 → proxy" --> PROXY
+    PROXY --> API
+    PROXY --> PEER
+    PEER -- "same schema and chunk volume" --> DB
+    E2E -. "control/*.request files (run folder)" .-> CTRL
+    CTRL -. "compose restart / stop / start / logs" .-> API
     E2E -. "assertions only (zara_e2e)" .-> DB
     E2E -. "allure-results (bind mount)" .-> Allure
 ```
@@ -38,8 +48,19 @@ graph TD
 
 - One origin. The browser loads the web app from the API (`/`, `/v`, hashed `assets/*`) and calls
   the API under `/api/v1`. The API never answers `/api/*` with the web app.
-- The API applies its migrations at start (goose, then River), in the background with retries;
-  `/api/v1/ready` answers `503` until they are done and PostgreSQL answers.
+- The API applies its migrations at start (schema creation, goose, then River), in the background
+  with retries, under a session-level PostgreSQL advisory lock keyed on the schema: instances
+  starting together migrate one after the other (two concurrent `CREATE SCHEMA IF NOT EXISTS` can
+  otherwise collide). `/api/v1/ready` answers `503` until they are done and PostgreSQL answers.
+- Logging (`internal/framework/logging`): `log/slog` JSON on stdout at `LOG_LEVEL`, behind one
+  masking handler registered in front of the sink — credentials and every zero-knowledge value (tag,
+  verifier, auth keys, wrapped keys, sealed values, SSO state/nonce/code, client secrets) are
+  redacted and an email keeps 40% of its local part, by attribute name, whatever logs it (requests,
+  services, River). Each request gets a correlation id (`X-Correlation-Id`, accepted or generated,
+  returned, carried into jobs it enqueues) and one completion entry: method, route template, path
+  (a viewer route's tag replaced by `{tag}`), status, size, duration — the request telemetry. A
+  request cancelled by its client is logged at debug, not as an error. No query string, body or
+  client address is logged.
 - Every response carries the security headers of `.agents/context/standards/security.md`.
 - Browser cryptography lives in `apps/web/src/services/crypto/` (pure functions, no React):
   Argon2id (`hash-wasm`, loaded on demand as its own chunk) for the passphrase and the vault ID;
@@ -116,10 +137,23 @@ graph TD
   30/hour, hello 120/10 min, unlock 60/10 min, unknown tags 20/hour — past which every hello and
   unlock from the address is refused — per client address) are counted in `rate_events`. The client address is the connection peer, or the right-most entry
   of `TRUSTED_PROXY_HEADER` when the peer is inside `TRUSTED_PROXY_CIDRS`.
-- The e2e project runs two extra API instances: `api-peer` (same database, proves nothing is held
-  in process memory — settings included) and `api-race` (its own empty schema, for the
-  first-account race). Scenarios that change instance-wide state (automatic approval, limits, the
-  last SuperAdmin) run last and alone, in the Playwright project `instance-wide`.
+- The e2e project runs extra API instances: `api-peer` (same database, proves nothing is held in
+  process memory — settings included), `api-race` and `api-empty` (their own empty schemas, for the
+  first-account races), and a round-robin `proxy` (Caddy) over `api` and `api-peer` for the
+  "two instances" scenario. Scenarios that change instance-wide state (automatic approval, limits,
+  the last SuperAdmin) run in the Playwright project `instance-wide`, after the parallel ones; the
+  `resilience` project runs last and alone: it really restarts `api` and `api-peer`. `make e2e-run`
+  starts the stack (`up --wait`), runs the runner container on its own (`run`), and keeps
+  `infra/local/e2e-control.sh` running on the host meanwhile: the runner writes a request file
+  into its run folder (`control/`), the script performs the allow-listed action (restart, stop,
+  start of `api`/`api-peer`, or a capture of their logs) with the e2e Compose project and answers
+  with a file. No container engine socket is ever mounted into a container. The suite also watches
+  every browser context for Content-Security-Policy violations and requests to another origin
+  (`e2e/helpers/securityWatch.ts`); any finding fails the scenario.
+- Statelessness (plan section 10) is proven end to end: sessions, viewer sessions, attempt counters
+  and waits, a pending automatic rotation and a vault expiry falling due while every instance is
+  down all survive a real restart of every instance; open live views reconnect to whichever
+  instance answers (Resilience scenarios 01–03).
 - The e2e stack alone sets `ZARA_E2E_TEST_CLOCK=enabled`, so scenarios can move the
   share-password clock forward through the database instead of waiting 30 s or 24 h.
 - Files (plan section 3.4): a file item's manifest (name, type, size, 4 MiB chunk layout,
@@ -135,9 +169,11 @@ graph TD
   `file.progress` (counters, seq not bumped). `GET …/upload` lists received chunks so a reload, a
   browser restart or another instance resumes with the missing ones only (the same file dropped
   again: name, size and modification time match an unfinished manifest, and the browser proves it is
-  the same file by re-sealing the first, the last and random received chunks with the stored file
-  key and comparing them byte for byte with the stored ciphertext — otherwise it deletes that
-  upload and starts afresh with a new key, so no chunk nonce ever seals other plaintext). `POST …/complete` checks
+  the same file by its whole-file SHA-256, computed in one streamed pass before the upload starts
+  and sealed in the manifest; manifests from before that digest fall back to re-sealing the first,
+  the last and random received chunks with the stored file key and comparing them byte for byte —
+  otherwise it deletes that upload and starts afresh with a new key, so no chunk nonce ever seals
+  other plaintext). `POST …/complete` checks
   every chunk on disk and the limits again, marks the file `ready`, bumps seq. Downloads (`GET
   /vaults/{id}/items/{itemId}/chunks/{n}` for the owner, `GET /share/{tag}/items/{itemId}/chunks/{n}`
   for a viewer session, complete files of its own vault only) stream from the volume; the browser

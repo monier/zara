@@ -197,7 +197,7 @@ func (c *AdminUsersController) fail(w http.ResponseWriter, r *http.Request, err 
 	case errors.Is(err, services.ErrNotPasswordAccount):
 		httpx.Failure(w, http.StatusConflict, CodeNotPasswordAccount, "This account does not sign in with a password.")
 	default:
-		c.logger.ErrorContext(r.Context(), "user administration failed", slog.String("error", err.Error()))
+		httpx.LogFailure(r.Context(), c.logger, slog.LevelError, "user administration failed", err)
 		httpx.Failure(w, http.StatusInternalServerError, httpx.CodeInternalServerError, "Something went wrong. Please try again.")
 	}
 }

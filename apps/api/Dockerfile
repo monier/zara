@@ -9,7 +9,7 @@ COPY migrations ./migrations
 COPY queries ./queries
 RUN ["/workspace/sqlc", "generate"]
 
-FROM docker.io/library/golang:1.26.6-alpine AS build
+FROM docker.io/library/golang:1.26.11-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download

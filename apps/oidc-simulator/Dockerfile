@@ -2,7 +2,7 @@
 # files; no production image or Compose path references it.
 # Multi-stage: a Go builder produces one static binary (standard library only); the final stage is
 # distroless — no shell, no package manager. Build context: apps/oidc-simulator.
-FROM docker.io/library/golang:1.26.6-alpine AS build
+FROM docker.io/library/golang:1.26.11-alpine AS build
 WORKDIR /src
 COPY go.mod ./
 COPY VERSION ./

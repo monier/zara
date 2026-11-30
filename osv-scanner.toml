@@ -1,0 +1,3 @@
+# osv-scanner configuration (used by `make scan`). An accepted or false-positive advisory is listed
+# here as [[IgnoredVulns]] with its id and a concrete reason — see .agents/context/standards/security.md.
+# None is ignored today: every finding of the last scan was fixed by an upgrade.

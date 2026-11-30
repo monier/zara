@@ -20,24 +20,45 @@ Set by `apps/api/internal/framework/httpx/security_headers.go` and asserted by t
 
 No `Server` header and no header naming or describing the product.
 
+## Scanning
+
+`make scan` (in `make lint`, so in `make check`): Semgrep with the registry rulesets `p/default`,
+`p/golang`, `p/typescript`, `p/react`, `p/secrets`, `p/dockerfile` (`--metrics=off`; `--config auto`
+would send metrics) over the repository minus `.semgrepignore`, and osv-scanner over the four
+lockfiles (`osv-scanner.toml`). Host binaries when installed, otherwise the pinned images
+`semgrep/semgrep:1.173.0` and `ghcr.io/google/osv-scanner:v2.5.0`. Findings fail the build. A false
+positive gets an inline `nosemgrep: <rule-id> -- <reason>` on the line above (seven today: the two
+SSE frame writers, the simulator's redirect, `sendFile` in `FilesBlock`, the root e2e runner, two
+fixed test values); an accepted advisory gets an `[[IgnoredVulns]]` entry with its reason (none).
+`govulncheck` and `npm audit` are run by hand with each dependency change. `make lint` also fails
+when an image or `.env.example` sets `ZARA_E2E_TEST_CLOCK` or `ZARA_DEV_OIDC_HTTP` (`_guard-dev-flags`).
+
 ## Browser
 
 - Same origin only: no font, analytics, CDN or error reporter. The e2e scenario "Opening Zara loads
   nothing from another origin" runs on an e2e network with no route out.
 - No inline script or style (the CSP forbids them); `'wasm-unsafe-eval'` exists only for the
-  on-demand Argon2id module.
+  on-demand hash-wasm module (Argon2id, and the streaming SHA-256 of the upload-resume proof). The
+  e2e security watch fails any scenario that triggers a CSP violation or a request to another origin
+  (`e2e/helpers/securityWatch.ts`).
 - Nothing decrypted is ever rendered as HTML or opened in the app's origin. Rich-text links:
   `http`, `https`, `mailto` only, with `rel="noopener noreferrer nofollow"`.
 
 ## Server and logs
 
-- The request log records method, path, status, size, duration and a correlation id
-  (`X-Correlation-Id`) — never the query string, a body, a fragment, a verifier, an auth key or a tag.
+- The request log records method, route template, path, status, size, duration and a correlation
+  id (`X-Correlation-Id`) — never the query string, a body, a fragment, a verifier, an auth key or a
+  tag. Every log entry passes the masking handler of `apps/api/internal/framework/logging`
+  (credentials and zero-knowledge values redacted by attribute name, emails 40/60). The e2e scenario
+  Resilience 05 captures both instances' logs over a whole registration, sharing, unlocking,
+  download and single sign-on and finds no vault ID, tag, password, verifier, auth key or client
+  secret, in any encoding. A request cancelled by its client is logged at debug, not as an error.
 - Client IP addresses are stored only as a keyed hash (HMAC under `APP_SECRET`) and never logged.
   The address is the connection peer unless the peer is a trusted proxy (`TRUSTED_PROXY_HEADER`,
   `TRUSTED_PROXY_CIDRS`).
 - Rate limits are counted in the database: register 5 per address per hour, failed sign-ins and key
-  changes 10 per 15 minutes, prelogin 30 per 10 minutes (hello and unlock come with sharing).
+  changes 10 per 15 minutes, prelogin 30 per 10 minutes, SSO starts 30 per 10 minutes, new viewer
+  ids 30 per hour, hello 120 and unlock 60 per 10 minutes, unknown tags 20 per hour.
 - An account flagged "must change password" is refused by the server (`403
   PASSWORD_CHANGE_REQUIRED`) everywhere except `GET /auth/me`, `PUT /auth/keys` and `POST
   /auth/logout` — not only by the web app's route guard.

@@ -181,7 +181,7 @@ func (c *AuthController) fail(w http.ResponseWriter, r *http.Request, err error)
 		clearSessionCookie(w)
 		httpx.Failure(w, http.StatusUnauthorized, httpx.CodeUnauthorized, "Sign in to continue.")
 	default:
-		c.logger.ErrorContext(r.Context(), "account request failed", slog.String("error", err.Error()))
+		httpx.LogFailure(r.Context(), c.logger, slog.LevelError, "account request failed", err)
 		httpx.Failure(w, http.StatusInternalServerError, httpx.CodeInternalServerError, "Something went wrong. Please try again.")
 	}
 }

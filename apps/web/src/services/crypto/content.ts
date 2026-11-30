@@ -57,6 +57,10 @@ export async function decryptText(
 
 export const DEFAULT_CHUNK_SIZE = 4 * 1024 * 1024;
 
+/** A whole-file SHA-256: 32 bytes, 43 base64url characters without padding. */
+const SHA256_LENGTH = 32;
+const SHA256_B64URL = /^[A-Za-z0-9_-]{43}$/;
+
 /** The decrypted manifest of a file item. `FK` is the file key, base64url. */
 export interface FileManifest {
   name: string;
@@ -70,6 +74,13 @@ export interface FileManifest {
    * recognise an unfinished upload when the same file is dropped again (resume).
    */
   modified?: number;
+  /**
+   * SHA-256 of the whole plaintext file (base64url), optional for manifests sealed before it
+   * existed. The resume proof: a file dropped again continues an unfinished upload only when its
+   * own digest equals this one, so no chunk index is ever sealed twice under FK with different
+   * plaintext (chunk nonces are the indices).
+   */
+  sha256?: string;
 }
 
 /** Number of chunks for a size; an empty file still has one (empty, last) chunk. */
@@ -85,11 +96,14 @@ export interface NewFileManifest {
 
 /** A manifest with a fresh random file key `FK`. */
 export async function createFileManifest(
-  file: { name: string; type: string; size: number; lastModified?: number },
+  file: { name: string; type: string; size: number; lastModified?: number; sha256?: Uint8Array },
   chunkSize: number = DEFAULT_CHUNK_SIZE,
 ): Promise<NewFileManifest> {
   if (!Number.isSafeInteger(file.size) || file.size < 0) throw new RangeError("Invalid file size");
   if (!Number.isSafeInteger(chunkSize) || chunkSize < 1) throw new RangeError("Invalid chunk size");
+  if (file.sha256 !== undefined && file.sha256.length !== SHA256_LENGTH) {
+    throw new RangeError("Invalid file digest");
+  }
   const raw = generateKeyBytes();
   try {
     const manifest: FileManifest = {
@@ -100,6 +114,7 @@ export async function createFileManifest(
       chunkCount: chunkCountFor(file.size, chunkSize),
       FK: toBase64Url(raw),
       ...(file.lastModified === undefined ? {} : { modified: file.lastModified }),
+      ...(file.sha256 === undefined ? {} : { sha256: toBase64Url(file.sha256) }),
     };
     return { manifest, fileKey: await importAesKey(raw, false, DATA_KEY_USAGES) };
   } finally {
@@ -119,6 +134,7 @@ function isManifest(value: unknown): value is FileManifest {
     Number.isSafeInteger(m.chunkCount) &&
     (m.size as number) >= 0 &&
     (m.modified === undefined || Number.isSafeInteger(m.modified)) &&
+    (m.sha256 === undefined || (typeof m.sha256 === "string" && SHA256_B64URL.test(m.sha256))) &&
     (m.chunkSize as number) >= 1 &&
     m.chunkCount === chunkCountFor(m.size as number, m.chunkSize as number)
   );

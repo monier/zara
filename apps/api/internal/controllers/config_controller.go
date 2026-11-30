@@ -24,7 +24,7 @@ func NewConfigController(instance services.InstanceService, logger *slog.Logger)
 func (c *ConfigController) Get(w http.ResponseWriter, r *http.Request) {
 	out, err := c.instance.Config(r.Context())
 	if err != nil {
-		c.logger.ErrorContext(r.Context(), "config failed", slog.String("error", err.Error()))
+		httpx.LogFailure(r.Context(), c.logger, slog.LevelError, "config failed", err)
 		httpx.Failure(w, http.StatusServiceUnavailable, httpx.CodeServiceUnavailable, "Please try again in a moment.")
 		return
 	}

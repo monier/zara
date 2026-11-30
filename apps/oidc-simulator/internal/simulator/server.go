@@ -203,6 +203,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		} else {
 			target += "?" + params.Encode()
 		}
+		// nosemgrep: go.lang.security.injection.open-redirect.open-redirect -- an identity provider redirects to the client's redirect_uri by design; this dev/e2e-only simulator (never deployed, see _guard-simulator) requires a configured client id and an absolute http(s) URL, and the token endpoint re-checks the same redirect_uri
 		http.Redirect(w, r, target, http.StatusFound)
 	}
 	if r.PostForm.Get("cancel") != "" {

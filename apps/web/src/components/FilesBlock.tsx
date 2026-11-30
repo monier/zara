@@ -91,6 +91,7 @@ export function FilesBlock({
         if (upload.controller.signal.aborted) return;
         patch(itemId, { status: "uploading" });
         try {
+          // nosemgrep: javascript.express.security.audit.express-res-sendfile.express-res-sendfile -- sendFile is this app's chunk upload (services/fileUpload.ts), not Express's res.sendFile; there is no server-side file path here
           const done = await sendFile({
             serverVaultId,
             itemId,

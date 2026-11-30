@@ -217,24 +217,32 @@ test.describe("Administration — instance-wide settings and the last SuperAdmin
         asB.call("DELETE", `/api/v1/admin/users/${c.user.id}`),
         asC.call("DELETE", `/api/v1/admin/users/${b.user.id}`),
       ]);
-      // The loser's request is refused by the guard — or, when the winner's change committed before
-      // the loser's request was even authenticated, by the missing session. Never both succeed.
-      const outcomes = [byB.status(), byC.status()];
-      expect(outcomes.filter((status) => status === 200)).toHaveLength(1);
-      const refused = byB.status() === 200 ? byC : byB;
-      expect([401, 409]).toContain(refused.status());
-      if (refused.status() === 409) {
-        expect(await refused.json()).toMatchObject({ code: "LAST_ADMINISTRATOR" });
-      }
       const survivor = byB.status() === 200 ? asB : asC;
-
-      const [{ n }] = await query<{ n: string }>(
-        "SELECT count(*) AS n FROM users WHERE status = 'active' AND role_code = 'SuperAdmin'",
-      );
-      expect(Number(n)).toBe(1);
-
-      // Restore: the survivor makes the scenario administrator SuperAdmin again.
-      expect((await survivor.update(ADMIN.email, { role: "SuperAdmin" })).role).toBe("SuperAdmin");
+      try {
+        // The loser's request is refused by the guard (409) — or, when the winner's delete committed
+        // before the loser's request was authenticated, by the missing session (401), or between the
+        // session lookup and the permission lookup, by the permissions a deleted account no longer
+        // has (403). Never both succeed.
+        const outcomes = [byB.status(), byC.status()];
+        expect(outcomes.filter((status) => status === 200)).toHaveLength(1);
+        const refused = byB.status() === 200 ? byC : byB;
+        expect([401, 403, 409]).toContain(refused.status());
+        if (refused.status() === 409) {
+          expect(await refused.json()).toMatchObject({ code: "LAST_ADMINISTRATOR" });
+        }
+        const [{ n }] = await query<{ n: string }>(
+          "SELECT count(*) AS n FROM users WHERE status = 'active' AND role_code = 'SuperAdmin'",
+        );
+        expect(Number(n)).toBe(1);
+      } finally {
+        // Restore, whatever happened above, so the scenarios after this one keep their administrator:
+        // the survivor makes the scenario administrator SuperAdmin again.
+        await survivor.call("PUT", `/api/v1/admin/users/${adminUser.id}`, {
+          email: ADMIN.email,
+          role: "SuperAdmin",
+          status: "active",
+        });
+      }
       const me = await api.get("/api/v1/auth/me", { headers: { Cookie: admin.cookie } });
       expect((await me.json()).data.account.permissions).toEqual(["Global-ReadWrite"]);
     });

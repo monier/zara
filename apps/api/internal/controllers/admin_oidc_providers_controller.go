@@ -167,7 +167,7 @@ func (c *AdminOIDCProvidersController) fail(w http.ResponseWriter, r *http.Reque
 	case errors.Is(err, services.ErrNotFound):
 		httpx.Failure(w, http.StatusNotFound, httpx.CodeNotFound, "No such provider.")
 	default:
-		c.logger.ErrorContext(r.Context(), "provider request failed", slog.String("error", err.Error()))
+		httpx.LogFailure(r.Context(), c.logger, slog.LevelError, "provider request failed", err)
 		httpx.Failure(w, http.StatusInternalServerError, httpx.CodeInternalServerError, "Something went wrong. Please try again.")
 	}
 }

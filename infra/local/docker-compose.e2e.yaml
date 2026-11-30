@@ -9,8 +9,11 @@
 name: zara-e2e
 
 services:
-  # The containerised e2e runner — built from the e2e app, runs Playwright
-  # against the rest of the stack and exits with the suite's exit code.
+  # The containerised e2e runner — built from the e2e app, runs Playwright against the rest of the
+  # stack and exits with the suite's exit code. `make e2e-run` starts everything else first
+  # (`up --wait`), then runs this service (`run`), so a scenario can have an API instance restarted
+  # underneath it: the host-side infra/local/e2e-control.sh performs the restarts and log captures
+  # the runner asks for through files in its run folder. No container engine socket is mounted here.
   e2e:
     build:
       context: ../../e2e
@@ -42,6 +45,10 @@ services:
       # An instance on its own empty schema for "the first SSO sign-in becomes SuperAdmin".
       E2E_EMPTY_URL: http://api-empty:8080
       E2E_EMPTY_SCHEMA: ${DB_SCHEMA}_sso
+      # Browser addresses (scripts/forward.mjs, secure contexts on localhost): api-peer directly, and
+      # the round-robin proxy over api and api-peer (the Resilience "Two instances" scenario).
+      E2E_PEER_BROWSER_URL: http://localhost:5610
+      E2E_PROXY_BROWSER_URL: http://localhost:5620
     volumes:
       # The host target is mounted onto the container's artifacts dir: LOCAL_FOLDER delivery is the mount.
       - ${E2E_ARTIFACTS_HOST_DIR:-../../e2e/artifacts}:/app/artifacts
@@ -56,6 +63,20 @@ services:
       api-empty:
         condition: service_healthy
       oidc-simulator:
+        condition: service_healthy
+      proxy:
+        condition: service_started
+
+  # e2e only: a round-robin reverse proxy over the two instances of the main schema (api and
+  # api-peer), so consecutive requests — the live stream included — land on alternating instances.
+  proxy:
+    image: docker.io/library/caddy:2.11.4-alpine
+    volumes:
+      - ./e2e-proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      api:
+        condition: service_healthy
+      api-peer:
         condition: service_healthy
 
   # The OIDC simulator on the e2e network only: its sign-in page is opened by the browser inside the
@@ -78,7 +99,10 @@ services:
   # Reused app: no published host port; reached over the project network by name.
   # Every test sets its own client address in X-Forwarded-For, so per-address limits never couple
   # independent tests. Trusting any peer is safe only here: the e2e network has no route in or out.
+  # Built once and shared by api-peer, api-race and api-empty (four parallel builds of the same
+  # image would quadruple the build's disk use). `make e2e-run` removes this tag on disposal.
   api:
+    image: localhost/zara-e2e/api:run
     ports: !reset []
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}_e2e?sslmode=disable
@@ -95,6 +119,9 @@ services:
     extends:
       file: docker-compose.yaml
       service: api
+    build: !reset null
+    image: localhost/zara-e2e/api:run
+    pull_policy: never
     ports: !reset []
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}_e2e?sslmode=disable
@@ -115,6 +142,9 @@ services:
     extends:
       file: docker-compose.yaml
       service: api
+    build: !reset null
+    image: localhost/zara-e2e/api:run
+    pull_policy: never
     ports: !reset []
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}_e2e?sslmode=disable
@@ -140,6 +170,9 @@ services:
     extends:
       file: docker-compose.yaml
       service: api
+    build: !reset null
+    image: localhost/zara-e2e/api:run
+    pull_policy: never
     ports: !reset []
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}_e2e?sslmode=disable

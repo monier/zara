@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"regexp"
 	"time"
+
+	"github.com/go-chi/chi/v5"
 )
 
 // CorrelationHeader carries the correlation id in and out.
@@ -71,8 +73,11 @@ func (s *statusRecorder) Flush() {
 // Unwrap lets http.ResponseController reach the underlying writer.
 func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
-// RequestLogger logs every request at start and completion with a correlation id. It logs the
-// method and the path only: never the query string, the body, the fragment or the client address.
+// RequestLogger logs every request at start and completion with a correlation id — the request
+// telemetry of this app (no metrics platform: stdio only). The completion entry carries the method,
+// the route template (`route`, e.g. /api/v1/vaults/{id}/items/{itemId}), the path (a viewer route's
+// tag replaced), the status, the size and the duration. Never the query string, the body, the
+// fragment or the client address.
 func RequestLogger(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -94,6 +99,9 @@ func RequestLogger(logger *slog.Logger) func(http.Handler) http.Handler {
 			if recorder.status == 0 {
 				recorder.status = http.StatusOK
 			}
+			if route := routePattern(r); route != "" {
+				attrs = append(attrs, slog.String("route", route))
+			}
 			logger.InfoContext(ctx, "request completed", append(attrs,
 				slog.Int("status", recorder.status),
 				slog.Int("bytes", recorder.bytes),
@@ -107,4 +115,14 @@ func newCorrelationID() string {
 	b := make([]byte, 12)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// routePattern is the matched route template once routing ran (chi fills its route context as the
+// request descends), or "" for a request no API route matched (the web app).
+func routePattern(r *http.Request) string {
+	rctx := chi.RouteContext(r.Context())
+	if rctx == nil {
+		return ""
+	}
+	return rctx.RoutePattern()
 }

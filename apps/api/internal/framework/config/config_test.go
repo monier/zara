@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// nosemgrep: generic.secrets.security.detected-generic-secret.detected-generic-secret -- a fixed test value, not a credential of any system
 const validSecret = "0123456789abcdef0123456789abcdef0123456789ab"
 
 func lookupFrom(values map[string]string) LookupFunc {

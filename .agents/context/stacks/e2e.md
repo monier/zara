@@ -15,11 +15,32 @@ The runner's `stacks/e2e.md` applies in full; this file adds the repository's sp
   `instance-wide` (`*.serial.spec.ts`, serial mode) runs after both, alone: any scenario that
   changes instance-wide state (settings, "only one SuperAdmin left") goes there and restores what
   it changed (`DEFAULT_SETTINGS`). That project runs with one worker, so two serial files never
-  overlap. Parallel scenarios only touch accounts they create.
+  overlap. Parallel scenarios only touch accounts they create. `resilience` (`*.restart.spec.ts`,
+  one worker) depends on `instance-wide` and runs last: its scenarios really restart `api` and
+  `api-peer`, read the API's logs, and sum up the run's security watch.
+- **Real restarts without engine access.** `make e2e-run` starts the stack with `up --wait` (the
+  runner scaled to zero), then `run`s the runner, and keeps `infra/local/e2e-control.sh` running on
+  the host for the run. `helpers/control.ts` (`restartInstances`, `stopInstances`,
+  `startInstances`, `waitReady`, `answers`, `apiLogs`) writes a request into `<run>/control/` and
+  waits for the host's answer; only `restart|stop|start` of `api`/`api-peer` and `logs` exist.
+  Never mount the engine socket into a container; never call these helpers from a parallel project.
+- **Security watch.** `helpers/securityWatch.ts` watches every browser context — the `page`
+  fixture's (via the `context` override in `fixtures/test.ts`), `newActor`/`browserSessionCookie`'s,
+  and persistent contexts (it wraps `chromium.launchPersistentContext`) — for CSP violations (a
+  `securitypolicyviolation` listener reporting through a binding, plus Chromium's CSP console
+  errors) and for requests to another origin (allowed: the three app origins; the OIDC simulator for
+  top-level documents only). The automatic `securityWatch` fixture fails a test with a finding and
+  appends a line per test to `<run>/security/tests.jsonl`. A new hand-made context must go through
+  `watchContext`. `takeSecurityFindings` exists only for the scenario that provokes a violation on
+  purpose (Resilience 06).
 - **Instances.** `api` (main), `api-peer` (same database: "another instance / a restart"),
   `api-race` (own empty schema `<DB_SCHEMA>_race`), `api-empty` (own empty schema
-  `<DB_SCHEMA>_sso`), reached as `E2E_PEER_URL` / `E2E_RACE_URL` / `E2E_EMPTY_URL`; plus
-  `oidc-simulator`.
+  `<DB_SCHEMA>_sso`), reached as `E2E_PEER_URL` / `E2E_RACE_URL` / `E2E_EMPTY_URL` — all four from one
+  image built once (`localhost/zara-e2e/api:run`); plus `oidc-simulator`, and `proxy` (Caddy,
+  `infra/local/e2e-proxy/Caddyfile`): round robin over `api` and `api-peer`, passing the test's own
+  `X-Forwarded-For` through, no access log. The browser reaches `api-peer` at
+  `E2E_PEER_BROWSER_URL` (`localhost:5610`) and the proxy at `E2E_PROXY_BROWSER_URL`
+  (`localhost:5620`), both forwarded by `scripts/forward.mjs`.
 - **Client addresses.** Every test gets its own random `X-Forwarded-For` (`clientAddress` fixture,
   trusted only on the e2e network), so per-address limits never couple tests. `newApi()` makes
   another logged API client (other address or instance).
@@ -87,7 +108,8 @@ The runner's `stacks/e2e.md` applies in full; this file adds the repository's sp
   `Administration`: 01–08 `@ui`, 09–10 `@api`, 11–13 `instance-wide`; `Vaults`: 01–07 `@ui`,
   08–14 `@api`, 15 `instance-wide`; `Sharing`: 01–13 `@ui`, 14–19 `@api`, 20–21 `instance-wide`;
   `Files`: 01–07 and 14 `@ui`, 08–12 `@api`, 13 `instance-wide`; `Retention`: 01 and 14 `@ui`, 02–03
-  and 12–13 `@api`, 04–11 and 15 `instance-wide`; `Single sign-on`: 01–03 and 09 `@ui`, 04–08 `@api`). The
+  and 12–13 `@api`, 04–11 and 15 `instance-wide`; `Single sign-on`: 01–03 and 09 `@ui`, 04–08 `@api`; `Resilience`: 02 and 04 `@ui`, 01, 03, 05 and 06
+  in `resilience`). The
   artifact-storage contract sits under
   `Operations` › `Test artifacts`.
 - **Fixtures.** `fixtures/test.ts`: `snap` (step screenshot into the run folder), `api` / `newApi`

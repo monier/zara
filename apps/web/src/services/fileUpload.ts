@@ -5,10 +5,13 @@
 // modification time match an unfinished file of the vault) asks the server which chunks it holds
 // and sends only the missing ones — but only after proving the dropped file is the same one: the
 // file key FK and the chunk nonces would otherwise seal different plaintext under a reused nonce.
-// AES-GCM is deterministic for a key, nonce, plaintext and AAD, so stored chunks are re-sealed from
-// the local file and compared byte for byte (verifySameFile); any mismatch, or nothing to compare,
-// discards that upload and starts afresh with a new FK (resumeOrRestart). Chunks are read and sealed in a Web Worker, three in flight,
-// each retried with exponential backoff; memory stays flat whatever the file size.
+// The proof is the whole-file SHA-256 sealed in the manifest at start (one extra read pass over the
+// file, streamed): the dropped file's digest must equal it. Manifests sealed before the digest
+// existed fall back to the sampled proof — AES-GCM is deterministic for a key, nonce, plaintext and
+// AAD, so up to four stored chunks are re-sealed from the local file and compared byte for byte
+// (verifySameFile). Any mismatch, or nothing to compare, discards that upload and starts afresh with
+// a new FK (resumeOrRestart). Chunks are read and sealed in a Web Worker, three in flight, each
+// retried with exponential backoff; memory stays flat whatever the file size.
 
 import { ApiError } from "./api/client";
 import {
@@ -24,6 +27,8 @@ import {
   createFileManifest,
   encryptFileChunk,
   encryptManifest,
+  fromBase64Url,
+  sha256OfBlob,
   toBase64Url,
   type FileManifest,
 } from "./crypto";
@@ -205,7 +210,8 @@ export interface StartedFile {
 }
 
 /**
- * Starts a file: a fresh file key and manifest (name, type, size, modification time), sealed under
+ * Starts a file: a fresh file key and manifest (name, type, size, modification time and the
+ * whole-file SHA-256 that later proves a resume is the same file), sealed under
  * the vault key for the item id chosen here (revision 1), then the file item with the size and
  * chunk count the server checks against the limits — before any chunk is sent.
  */
@@ -221,6 +227,7 @@ export async function startFile(
     type: file.type,
     size: file.size,
     lastModified: file.lastModified,
+    sha256: await sha256OfBlob(file),
   });
   const sealed = await encryptManifest(vaultKey, manifest, { vaultId, itemId: id, rev: 1 });
   const { item, seq } = await createFileItem(serverVaultId, {
@@ -363,8 +370,20 @@ export interface ResumeOptions {
 }
 
 /**
+ * Whether `file` is the file of `manifest`: by the whole-file digest when the manifest carries one
+ * (every byte), otherwise by the sampled re-seal of verifySameFile.
+ */
+export async function provenSameFile(options: VerifyOptions): Promise<boolean> {
+  const { file, manifest } = options;
+  if (manifest.sha256 === undefined) return verifySameFile(options);
+  if (file.size !== manifest.size) return false;
+  const digest = await sha256OfBlob(file);
+  return sameBytes(digest, fromBase64Url(manifest.sha256));
+}
+
+/**
  * Decides how a file dropped on an unfinished upload continues. Same file (proven by
- * verifySameFile) → resume with the missing chunks only, re-sealed from this verified file.
+ * provenSameFile) → resume with the missing chunks only, re-sealed from this verified file.
  * Anything else → the unfinished upload is discarded through the normal delete path (its row and
  * chunks go) and the file starts afresh with a new file key, so no nonce of the old FK ever seals
  * other plaintext.
@@ -373,7 +392,7 @@ export async function resumeOrRestart(options: ResumeOptions): Promise<ResumeDec
   const api = options.api ?? { getUpload, getOwnerChunk, deleteItem, startFile };
   const { serverVaultId, item, file, manifest, fileKey } = options;
   const { upload } = await api.getUpload(serverVaultId, item.id);
-  const same = await verifySameFile({
+  const same = await provenSameFile({
     file,
     fileKey,
     itemId: item.id,

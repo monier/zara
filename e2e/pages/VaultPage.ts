@@ -21,6 +21,7 @@ export class VaultPage {
   readonly dropArea: Locator;
   readonly fileInput: Locator;
   readonly filesMessage: Locator;
+  readonly failedTotal: Locator;
 
   constructor(private readonly page: Page) {
     this.newVault = page.getByRole("button", { name: "New vault" }).first();
@@ -42,6 +43,7 @@ export class VaultPage {
     this.dropArea = page.getByTestId("drop-area");
     this.fileInput = page.getByLabel("Choose files to upload");
     this.filesMessage = this.filesBlock.getByTestId("files-message");
+    this.failedTotal = page.getByTestId("failed-total");
   }
 
   /** The row of file `name` in the Files block. */

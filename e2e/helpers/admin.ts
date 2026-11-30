@@ -3,6 +3,7 @@ import type { APIRequestContext, APIResponse, Browser, TestInfo } from "@playwri
 import { AuthPage } from "../pages/AuthPage";
 import { ADMIN, CSRF, newClientAddress, sessionCookie } from "./accounts";
 import { BASE_URL, RUN_DIR, slug } from "./artifacts";
+import { watchContext } from "./securityWatch";
 import { randomBytes } from "node:crypto";
 
 // The administration as the e2e suite drives it: a SuperAdmin session obtained through the real
@@ -49,6 +50,7 @@ export async function newActor(browser: Browser, testInfo: TestInfo, name: strin
     extraHTTPHeaders: { "X-Forwarded-For": newClientAddress() },
     recordVideo: { dir: path.join(RUN_DIR, "videos", `${slug(testInfo.title)}-${name}`) },
   });
+  await watchContext(context);
   const page = await context.newPage();
   return { context, page };
 }
@@ -66,6 +68,7 @@ export async function browserSessionCookie(
     baseURL: BASE_URL,
     extraHTTPHeaders: { "X-Forwarded-For": newClientAddress() },
   });
+  await watchContext(context);
   try {
     const page = await context.newPage();
     await new AuthPage(page).signIn(who.email, who.password);

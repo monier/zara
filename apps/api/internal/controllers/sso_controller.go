@@ -94,7 +94,7 @@ func (c *SSOController) fail(w http.ResponseWriter, r *http.Request, step string
 		c.logger.WarnContext(r.Context(), "sso refused", slog.String("step", step), slog.String("reason", "account disabled"))
 		http.Redirect(w, r, ssoFailurePath, http.StatusFound)
 	default:
-		c.logger.ErrorContext(r.Context(), "sso failed", slog.String("step", step), slog.String("error", err.Error()))
+		httpx.LogFailure(r.Context(), c.logger, slog.LevelError, "sso failed", err, slog.String("step", step))
 		http.Redirect(w, r, ssoFailurePath, http.StatusFound)
 	}
 }

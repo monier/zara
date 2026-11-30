@@ -1,0 +1,23 @@
+# e2e only: a round-robin reverse proxy in front of the two API instances of the main schema
+# (`api` and `api-peer`), for the Resilience "Two instances" scenario. Consecutive requests alternate
+# between the instances, the live stream included, so the scenario proves any instance serves any
+# request. Never part of the dev stack or of a deployment.
+{
+	admin off
+	auto_https off
+}
+
+:8080 {
+	# No access log (the default): a proxy log would record request lines the application's own
+	# masking never sees (runner standards/observability.md → request URLs).
+	header -Server
+	reverse_proxy api:8080 api-peer:8080 {
+		lb_policy round_robin
+		# Server-sent events reach the browser at once.
+		flush_interval -1
+		# Keep the test's own client address (each e2e test sets its own X-Forwarded-For) instead of
+		# the proxy's view of the e2e container, so per-address limits never couple tests.
+		header_up X-Forwarded-For {http.request.header.X-Forwarded-For}
+		header_down -Server
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -110,4 +111,21 @@ func TestRequireCSRFHeader_RefusesWritesWithoutTheHeader(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil))
 	assert.Equal(t, http.StatusNoContent, recorder.Code)
+}
+
+func TestRequestLogger_RecordsTheRouteTemplateNotTheResolvedPath(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	router := chi.NewRouter()
+	router.Use(RequestLogger(logger))
+	router.Get("/api/v1/share/{tag}/items/{itemId}", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/share/c2VjcmV0LXRhZw/items/42", nil))
+
+	out := logs.String()
+	assert.Contains(t, out, `"route":"/api/v1/share/{tag}/items/{itemId}"`)
+	assert.Contains(t, out, `"path":"/api/v1/share/{tag}/items/42"`)
+	assert.NotContains(t, out, "c2VjcmV0LXRhZw")
 }

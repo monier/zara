@@ -66,10 +66,12 @@ changePassword, setPassphrase, unlock}`); it revalidates the account with `GET /
   `modified` time — and creates the item; `sendFile` runs `runUpload`, three chunks in flight,
   retries with backoff, sealing in the Web Worker `services/uploadWorker.ts`). Resume:
   `matchesUnfinished` (name, size, modification time) only selects a candidate; `resumeOrRestart`
-  must prove the file is the same (`verifySameFile`: re-seal the first, the last and random received
-  chunks — up to 4 — with the stored FK and compare byte for byte with the stored ciphertext)
-  before reusing FK; any mismatch, or no recorded chunk, deletes that upload and starts afresh with
-  a new FK. Never seal chunks under an existing FK from a file that was not verified. Downloads in
+  must prove the file is the same before reusing FK (`provenSameFile`): by the whole-file SHA-256
+  that `startFile` seals in the manifest (`sha256`, computed by `sha256OfBlob` — hash-wasm's
+  streaming SHA-256 over 4 MiB slices, one extra read pass), or, for a manifest sealed before the
+  digest existed, by `verifySameFile` (re-seal the first, the last and random received chunks — up
+  to 4 — and compare byte for byte; no recorded chunk = no proof). Any mismatch deletes that upload
+  and starts afresh with a new FK. Never seal chunks under an existing FK from a file that was not verified. Downloads in
   `services/fileDownload.ts` (picker → origin-private temporary file → memory below 256 MiB →
   `DownloadUnsupported`; every chunk verified, nothing left behind on failure or cancel — the private temp file is created with the first verified chunk, and is removed through
   `removePrivateEntry`, which retries while the browser still holds an aborted file; saved

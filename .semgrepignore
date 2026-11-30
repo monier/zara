@@ -1,0 +1,12 @@
+# Paths Semgrep never scans (gitignore syntax): generated, vendored or built files, and run output.
+# Source files are never listed here; a confirmed false positive is suppressed on its own line with
+# `nosemgrep: <rule-id> -- <reason>` (see .agents/context/standards/security.md).
+node_modules/
+dist/
+apps/api/web-dist/
+apps/api/internal/db/
+apps/api/bin/
+apps/oidc-simulator/bin/
+e2e/artifacts/
+plans/
+temp/

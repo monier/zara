@@ -216,6 +216,6 @@ func (c *AdminJobsController) fail(w http.ResponseWriter, r *http.Request, err e
 		httpx.Failure(w, http.StatusNotFound, httpx.CodeNotFound, "No such job or run.")
 		return
 	}
-	c.logger.ErrorContext(r.Context(), "job request failed", slog.String("error", err.Error()))
+	httpx.LogFailure(r.Context(), c.logger, slog.LevelError, "job request failed", err)
 	httpx.Failure(w, http.StatusInternalServerError, httpx.CodeInternalServerError, "Something went wrong. Please try again.")
 }

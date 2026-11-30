@@ -10,6 +10,13 @@ import {
 } from "@playwright/test";
 import { newClientAddress } from "../helpers/accounts";
 import { BASE_URL, RUN_DIR, slug } from "../helpers/artifacts";
+import {
+  beginWatch,
+  endWatch,
+  takeFindings,
+  watchContext,
+  type SecurityFinding,
+} from "../helpers/securityWatch";
 
 interface Fixtures {
   /** Screenshot of the settled screen, saved in the run folder and attached to the report. */
@@ -22,6 +29,13 @@ interface Fixtures {
   newApi: (options?: { clientAddress?: string; baseURL?: string }) => Promise<APIRequestContext>;
   /** Fails when the settled screen has accessibility violations (axe, WCAG 2.2 AA). */
   expectAccessible: (page: Page) => Promise<void>;
+  /**
+   * Every browser context of every test is watched for CSP violations and requests to another
+   * origin (helpers/securityWatch.ts); a test that records one fails. Automatic.
+   */
+  securityWatch: void;
+  /** Takes what the watch recorded so far — only for a scenario that provokes a violation itself. */
+  takeSecurityFindings: () => SecurityFinding[];
 }
 
 /** Saves a full-page screenshot of `page` into the run folder and attaches it. */
@@ -71,6 +85,28 @@ function logged(context: APIRequestContext, testInfo: TestInfo, counter: { n: nu
 }
 
 export const test = base.extend<Fixtures>({
+  securityWatch: [
+    async ({}, use, testInfo) => {
+      beginWatch();
+      await use();
+      const found = endWatch(testInfo.titlePath.slice(1).join(" › "));
+      expect(
+        found,
+        "no Content-Security-Policy violation and no request to another origin",
+      ).toEqual([]);
+    },
+    { auto: true },
+  ],
+
+  takeSecurityFindings: async ({}, use) => {
+    await use(takeFindings);
+  },
+
+  // The page fixture's context is watched before the test opens anything in it.
+  context: async ({ context }, use) => {
+    await use(await watchContext(context));
+  },
+
   snap: async ({ page }, use, testInfo) => {
     let index = 0;
     await use(async (name: string) => {

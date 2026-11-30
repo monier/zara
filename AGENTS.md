@@ -28,7 +28,8 @@ apps/
   oidc-simulator/  dev-only OpenID Connect provider for local sign-on and e2e, never deployed
 e2e/               containerised Playwright suite
 tools/             adminer/, allure/ — ai-assist tool snapshots (dev stack only)
-infra/local/       docker-compose.yaml (dev), docker-compose.e2e.yaml (ephemeral e2e), generate-secrets.sh
+infra/local/       docker-compose.yaml (dev), docker-compose.e2e.yaml (ephemeral e2e), e2e-proxy/ (Caddy,
+                   e2e only), e2e-control.sh (host-side restarts for e2e), generate-secrets.sh
 docs/              architecture.md, database.md
 ```
 
@@ -124,7 +125,7 @@ A change is done when:
 | File | Contents |
 |---|---|
 | `.agents/context/domain/product.md` | What Zara does, its users and roles, and where the full specification lives |
-| `.agents/context/standards/security.md` | Security headers, browser and logging rules, what the server may see |
+| `.agents/context/standards/security.md` | Security headers, browser and logging rules, scanning, what the server may see |
 | `.agents/context/standards/git-workflow.md` | Branches, commits and pushes in this repository |
 | `.agents/context/stacks/go.md` | Go specifics of `apps/api` (versions, layout, migrations, jobs) |
 | `.agents/context/stacks/react.md` | React specifics of `apps/web` (Tailwind, no tokoui, no i18next, strings) |

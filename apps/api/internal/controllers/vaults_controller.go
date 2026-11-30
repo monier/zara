@@ -339,7 +339,7 @@ func (c *VaultsController) fail(w http.ResponseWriter, r *http.Request, err erro
 	case errors.Is(err, services.ErrExpiryInPast):
 		httpx.Failure(w, http.StatusUnprocessableEntity, CodeExpiryInPast, "The expiry must be in the future.")
 	default:
-		c.logger.ErrorContext(r.Context(), "vault request failed", slog.String("error", err.Error()))
+		httpx.LogFailure(r.Context(), c.logger, slog.LevelError, "vault request failed", err)
 		httpx.Failure(w, http.StatusInternalServerError, httpx.CodeInternalServerError, "Something went wrong. Please try again.")
 	}
 }

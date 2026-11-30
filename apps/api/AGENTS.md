@@ -41,7 +41,10 @@ Read once in `internal/framework/config`. Secrets go through `SecretProvider`
 - Connections set `search_path` to `DB_SCHEMA`, so migrations and queries never name a schema.
 - At start the API creates the schema if absent, applies the goose migrations, then River's own
   migrations — in the background with retries, so the host serves (and `/api/v1/ready` answers 503)
-  while PostgreSQL is not ready. `zara-api migrate up|reset` does the same once and exits
+  while PostgreSQL is not ready. The whole sequence holds a session-level advisory lock keyed on
+  the schema (`hashtextextended('zara/migrate/' || schema, 0)`), so instances starting together
+  migrate one after the other — the first step included (Go test
+  `TestMigrator_InstancesStartingTogetherNeverRace`). `zara-api migrate up|reset` does the same once and exits
   (`make db-migrate`, `make db-reset`).
 - goose's version table is schema-qualified (`<DB_SCHEMA>.goose_db_version`) — a deliberate
   departure from the runner's "pin search_path=public" advice, which assumes host-run goose and
@@ -239,6 +242,27 @@ Read once in `internal/framework/config`. Secrets go through `SecretProvider`
 - The request log and the recoverer log `httpx.LogPath(r)`, which replaces the tag of a viewer
   route with `{tag}`.
 
+## Logging and telemetry
+
+- `internal/framework/logging.New`: `log/slog` JSON on stdout at `LOG_LEVEL`, wrapped ONCE by the
+  masking handler (`logging/masking.go`, the runner's slog hook: masks in `Handle` and in
+  `WithAttrs`, recursing into groups). Its `maskByKey` map is the single masking configuration:
+  credentials (`password`, `passphrase`, `token`, `cookie`, `secret`, `clientSecret`, …) and the
+  zero-knowledge values (`tag`, `verifier`, `authKey`, `currentAuthKey`, wrapped keys, sealed
+  values, SSO `state`/`nonce`/`code`/`pkceVerifier`) are fully redacted; `email` keeps 40% of its
+  local part. Matching is by attribute name (case-insensitive): log a sensitive value under its
+  canonical name, never interpolated into a message, and add new names to the map. `vaultId` in
+  logs is the server's row id and stays readable.
+- `httpx.RequestLogger`: correlation id (`X-Correlation-Id`, accepted when well-formed, generated
+  otherwise, echoed, carried into jobs), `request started` at debug and one `request completed` at
+  info with `method`, `route` (the chi route template), `path` (`httpx.LogPath`: a viewer route's tag
+  replaced), `status`, `bytes`, `durationMs` — the request telemetry (no metrics platform: stdio
+  only, no OpenTelemetry exporter; recorded in the draft 10 recommendations).
+- Unexpected failures are logged through `httpx.LogFailure(ctx, logger, level, msg, err)`: a request
+  whose context is done or whose error is `context.Canceled` (a client that went away) is logged at
+  debug with `cancelled: true`, everything else at the given level. Use it for every new
+  `… failed` entry of a controller.
+
 ## Tests
 
 - `internal/framework/database/dbtest` starts one PostgreSQL container per test binary
@@ -261,7 +285,11 @@ schedules' pause switches, single sign-on handshakes and providers, and River's 
 expiry and rate windows use the database clock so instances agree. Live updates travel through
 PostgreSQL `NOTIFY`, so a change on any instance reaches streams on every instance.
 The only per-process state is "this instance has finished migrating", which gates readiness, and
-the set of SSE streams open on this instance.
+the set of SSE streams open on this instance. Also in memory, and justified: the fixed dummy hash
+that `security.BurnAuthKeyCheck` computes once (a constant derived from public zeros, so every
+instance computes the same), and `ManualClock` (Go tests only). Draft 10 searched the backend for
+maps, caches, mutexes, generated secrets and in-memory limiters and found nothing else. The e2e
+Resilience scenarios prove it with real restarts of every instance and a round-robin proxy over two.
 
 ## Context
 

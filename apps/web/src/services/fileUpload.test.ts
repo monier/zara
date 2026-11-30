@@ -2,7 +2,13 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "./api/client";
 import type { VaultItem } from "./api/vaults";
-import { createFileManifest, decryptFileChunks, encryptFileChunk } from "./crypto";
+import {
+  createFileManifest,
+  decryptFileChunks,
+  encryptFileChunk,
+  fromBase64Url,
+  sha256OfBlob,
+} from "./crypto";
 import {
   createEncryptor,
   isRetryable,
@@ -309,5 +315,119 @@ describe("resume only from the same file", () => {
         },
       }),
     ).resolves.toBe(false);
+  });
+});
+
+describe("resume proven by the whole-file digest", () => {
+  const oneShot = async (bytes: Uint8Array<ArrayBuffer>) =>
+    new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  const CHUNK = 1024;
+  const SIZE = 5 * CHUNK + 300; // 6 chunks
+  const lastModified = 1_700_000_000_000;
+  const content = (seed: number) =>
+    Uint8Array.from({ length: SIZE }, (_, i) => (i * 31 + seed) & 255);
+
+  async function partlyUploaded(received: number[], withDigest: boolean) {
+    const original = content(7);
+    const { manifest, fileKey } = await createFileManifest(
+      {
+        name: "report.pdf",
+        type: "application/pdf",
+        size: SIZE,
+        lastModified,
+        ...(withDigest ? { sha256: await sha256OfBlob(new Blob([original]), CHUNK) } : {}),
+      },
+      CHUNK,
+    );
+    const stored = new Map<number, Uint8Array>();
+    for (const index of received) {
+      stored.set(
+        index,
+        (await encryptFileChunk(new Blob([original]), fileKey, "item-1", manifest, index))
+          .ciphertext,
+      );
+    }
+    const calls = { deleted: 0, started: 0 };
+    const api = {
+      getUpload: async () => ({
+        upload: { itemId: "item-1", state: "uploading" as const, chunkCount: 6, received },
+      }),
+      getOwnerChunk: async (_v: string, _i: string, index: number) =>
+        stored.get(index) as Uint8Array<ArrayBuffer>,
+      deleteItem: async () => {
+        calls.deleted += 1;
+        return { seq: 9 };
+      },
+      startFile: async () => {
+        calls.started += 1;
+        const fresh = await createFileManifest({ name: "report.pdf", type: "", size: SIZE }, CHUNK);
+        return { item: { id: "item-2" } as VaultItem, seq: 10, ...fresh };
+      },
+    };
+    const decide = (bytes: Uint8Array<ArrayBuffer>, sample?: (r: number[]) => number[]) =>
+      resumeOrRestart({
+        serverVaultId: "v",
+        vaultKey: fileKey,
+        vaultId: "Ab3x9KqT",
+        file: new File([bytes], "report.pdf", { lastModified }),
+        item: { id: "item-1" } as VaultItem,
+        manifest,
+        fileKey,
+        api: api as unknown as ResumeOptions["api"],
+        sample,
+      });
+    return { original, manifest, calls, decide };
+  }
+
+  it("digests a file in slices exactly like a one-shot SHA-256", async () => {
+    const bytes = content(3);
+    const expected = await oneShot(bytes);
+    for (const slice of [1, 7, 1024, SIZE, SIZE * 2]) {
+      expect(await sha256OfBlob(new Blob([bytes]), slice)).toEqual(expected);
+    }
+    expect(await sha256OfBlob(new Blob([]))).toEqual(await oneShot(new Uint8Array(0)));
+  });
+
+  it("seals the digest in the manifest of a new file", async () => {
+    const { manifest, original } = await partlyUploaded([], true);
+    expect(fromBase64Url(manifest.sha256 ?? "")).toEqual(await oneShot(original));
+  });
+
+  it("resumes the same file, even when the server recorded no chunk yet", async () => {
+    const some = await partlyUploaded([0, 1, 3, 4], true);
+    expect(await some.decide(some.original)).toEqual({
+      kind: "resume",
+      missing: [2, 5],
+      received: 4,
+    });
+    const none = await partlyUploaded([], true);
+    expect(await none.decide(none.original)).toEqual({
+      kind: "resume",
+      missing: [0, 1, 2, 3, 4, 5],
+      received: 0,
+    });
+    expect(none.calls.deleted).toBe(0);
+  });
+
+  it("refuses a file that differs only in a chunk the sample never reads — which the sampled proof alone would resume", async () => {
+    const edited = (original: Uint8Array) => {
+      const copy = Uint8Array.from(original);
+      copy[2 * CHUNK + 9] ^= 0x01; // chunk 2: missing on the server, so never compared
+      return copy;
+    };
+    const sampledOnly = await partlyUploaded([0, 1, 3, 4], false);
+    expect((await sampledOnly.decide(edited(sampledOnly.original))).kind).toBe("resume");
+
+    const withDigest = await partlyUploaded([0, 1, 3, 4], true);
+    const decision = await withDigest.decide(edited(withDigest.original));
+    expect(decision.kind).toBe("restart");
+    expect(withDigest.calls.deleted).toBe(1);
+    expect(withDigest.calls.started).toBe(1);
+  });
+
+  it("refuses a manifest digest that is not 32 bytes", async () => {
+    await expect(
+      createFileManifest({ name: "a", type: "", size: 1, sha256: new Uint8Array(31) }),
+    ).rejects.toThrow(RangeError);
   });
 });
