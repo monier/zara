@@ -34,3 +34,27 @@ var (
 	// ErrNotPasswordAccount is a password reset of an account that signs in another way.
 	ErrNotPasswordAccount = errors.New("not a password account")
 )
+
+// Single sign-on (plan sections 5 and 6.1).
+var (
+	// ErrKeysAlreadySet is a first passphrase for an account that already has its key material.
+	ErrKeysAlreadySet = errors.New("account keys already set")
+	// ErrInvalidProvider is a provider whose fields are out of bounds (the message names the field).
+	ErrInvalidProvider = errors.New("invalid provider")
+	// ErrProviderInUse refuses removing a provider, or changing its issuer, while accounts sign in
+	// through it: subjects are only unique within one issuer.
+	ErrProviderInUse = errors.New("provider in use")
+	// ErrSSORefused is any single sign-on that does not complete. The caller gets one answer; the
+	// reason (SSORefusal) goes to the log only.
+	ErrSSORefused = errors.New("single sign-on refused")
+)
+
+// SSORefusal is a refused single sign-on with the reason for the log. It matches ErrSSORefused.
+type SSORefusal struct{ Reason string }
+
+func (e *SSORefusal) Error() string { return "single sign-on refused: " + e.Reason }
+
+// Is makes errors.Is(err, ErrSSORefused) true.
+func (e *SSORefusal) Is(target error) bool { return target == ErrSSORefused }
+
+func refuse(reason string) error { return &SSORefusal{Reason: reason} }

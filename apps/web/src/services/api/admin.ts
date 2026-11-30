@@ -81,6 +81,7 @@ export type RemovedCounts = Partial<
     | "viewerStreams"
     | "viewers"
     | "rateEvents"
+    | "oidcStates"
     | "accounts"
     | "registrations",
     number
@@ -152,3 +153,41 @@ export const listJobRuns = (query: { skip?: number; take?: number } = {}) => {
 
 export const getJobRun = (id: number) =>
   apiRequest<{ run: JobRun }>("GET", `/admin/job-runs/${id}`, undefined, session);
+
+/** A single sign-on provider as the administration sees it: never its client secret. */
+export interface OidcProvider {
+  id: string;
+  name: string;
+  issuer: string;
+  clientId: string;
+  clientSecretSet: boolean;
+  enabled: boolean;
+  /** Accounts signing in through it: it cannot be removed, nor its issuer changed, while > 0. */
+  accounts: number;
+}
+
+/** A provider as the administrator edits it; `clientSecret` omitted keeps the stored one. */
+export interface OidcProviderFields {
+  name: string;
+  issuer: string;
+  clientId: string;
+  clientSecret?: string;
+  enabled: boolean;
+}
+
+export const listOidcProviders = () =>
+  apiRequest<{ providers: OidcProvider[]; redirectUri: string | null }>(
+    "GET",
+    "/admin/oidc-providers",
+    undefined,
+    session,
+  );
+
+export const createOidcProvider = (fields: OidcProviderFields) =>
+  apiRequest<{ provider: OidcProvider }>("POST", "/admin/oidc-providers", fields, session);
+
+export const updateOidcProvider = (id: string, fields: OidcProviderFields) =>
+  apiRequest<{ provider: OidcProvider }>("PUT", `/admin/oidc-providers/${id}`, fields, session);
+
+export const deleteOidcProvider = (id: string) =>
+  apiRequest<null>("DELETE", `/admin/oidc-providers/${id}`, undefined, session);

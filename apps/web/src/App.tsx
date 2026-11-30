@@ -5,6 +5,7 @@ import AuthPage from "./pages/AuthPage";
 import ChangePasswordPage from "./pages/ChangePasswordPage";
 import JobRunPage from "./pages/JobRunPage";
 import JobsPage from "./pages/JobsPage";
+import PassphrasePage from "./pages/PassphrasePage";
 import PendingPage from "./pages/PendingPage";
 import SettingsPage from "./pages/SettingsPage";
 import UsersPage from "./pages/UsersPage";
@@ -41,7 +42,8 @@ const isAdminPath = (path: string) => ADMIN_PATHS.includes(path) || JOB_RUN_PATH
 /**
  * The route guard: where the current auth state may be, given the requested path. Signed out →
  * sign in or register; pending → "Waiting for approval" only; must change password → that step
- * only; active → the owner app, whose administration needs Global-ReadWrite.
+ * only; a single sign-on account whose key is not in this browser → the passphrase screen; active →
+ * the owner app, whose administration needs Global-ReadWrite.
  */
 export function allowedPath(state: AuthState, path: string): string | null {
   if (state.status === "loading") return null;
@@ -49,8 +51,11 @@ export function allowedPath(state: AuthState, path: string): string | null {
   const { account } = state;
   if (account.status === "pending") return "/pending";
   if (account.mustChangePassword) return "/change-password";
+  if (state.locked) return "/unlock";
   if (isAdminPath(path) && !hasPermission(account, Permissions.globalReadWrite)) return "/";
-  return ["/signin", "/register", "/pending", "/change-password"].includes(path) ? "/" : path;
+  return ["/signin", "/register", "/pending", "/change-password", "/unlock"].includes(path)
+    ? "/"
+    : path;
 }
 
 function OwnerApp() {
@@ -68,6 +73,7 @@ function OwnerApp() {
   }
   const onSignOut = () => void signOut();
   if (path === "/pending") return <PendingPage email={state.account.email} onBack={onSignOut} />;
+  if (path === "/unlock") return <PassphrasePage account={state.account} onSignOut={onSignOut} />;
   if (path === "/change-password")
     return <ChangePasswordPage account={state.account} onSignOut={onSignOut} />;
   if (path === "/users") return <UsersPage account={state.account} onSignOut={onSignOut} />;

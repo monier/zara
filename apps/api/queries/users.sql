@@ -19,7 +19,8 @@ INSERT INTO users (
 RETURNING *;
 
 -- name: GetUserByEmail :one
-SELECT * FROM users WHERE email = @email;
+-- The password account with this email. SSO accounts are never found by email (plan section 6.1).
+SELECT * FROM users WHERE email = @email AND auth_method = 'password';
 
 -- name: GetUserByID :one
 SELECT * FROM users WHERE id = @id;

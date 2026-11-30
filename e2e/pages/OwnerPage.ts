@@ -36,6 +36,16 @@ export class OwnerPage {
     this.changePassword = page.getByRole("button", { name: "Change password" });
   }
 
+  /**
+   * Signs out and waits for the sign-in screen. The app shows it only once `POST /auth/logout` has
+   * answered, so a navigation made right after cannot abort the logout and leave the session
+   * alive (the next load would then open the vault list instead of the sign-in screen).
+   */
+  async signOutAndWait(): Promise<void> {
+    await this.signOut.click();
+    await this.page.getByRole("button", { name: "Sign in", exact: true }).waitFor();
+  }
+
   async goto(path: string): Promise<void> {
     await this.page.goto(path);
     await this.page.waitForLoadState("networkidle");

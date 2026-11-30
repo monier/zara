@@ -1,7 +1,9 @@
-.PHONY: init-env install build clean start update shutdown prune teardown urls test format lint check db-migrate db-reset e2e-run e2e-clean _stage-frontend _artifact-dirs
+.PHONY: init-env install build clean start update shutdown prune teardown urls test format lint check db-migrate db-reset e2e-run e2e-clean _stage-frontend _artifact-dirs _guard-simulator
 
 PROJECT     := zara
-APPS        := api web
+# oidc-simulator is a dev and e2e stand-in for an identity provider: built, linted and tested here,
+# run by the local Compose files, never part of a deployable image (see _guard-simulator).
+APPS        := api web oidc-simulator
 # Subset of APPS that own a database.
 DB_APPS     := api
 # Auxiliary tool snapshots, each with its own Makefile.
@@ -10,7 +12,7 @@ TOOLS       := $(notdir $(wildcard tools/*))
 E2E_APP     := e2e
 # Browser-reachable apps, printed after `start`/`update` as "Label=PORT_ENV_VAR" pairs.
 # The port is read from .env at runtime. List every app a developer opens in a browser.
-APP_URLS    := Zara=API_HOST_PORT Adminer=ADMINER_HOST_PORT Allure=ALLURE_HOST_PORT
+APP_URLS    := Zara=API_HOST_PORT OIDC-simulator=OIDC_SIMULATOR_HOST_PORT Adminer=ADMINER_HOST_PORT Allure=ALLURE_HOST_PORT
 # Container engine — detect Podman first, fall back to Docker. Every Compose/build/run recipe
 # MUST go through $(DOCKER), never a hardcoded `docker`/`podman`, so the repo runs on whichever
 # engine is installed.
@@ -88,11 +90,18 @@ format:
 	@for app in $(APPS); do echo "▶ $$app format" && $(MAKE) -C apps/$$app format || exit 1; done
 	@echo "▶ $(E2E_APP) format" && $(MAKE) -C $(E2E_APP) format
 
-lint:
+lint: _guard-simulator
 	@for app in $(APPS); do echo "▶ $$app lint" && $(MAKE) -C apps/$$app lint || exit 1; done
 	@echo "▶ $(E2E_APP) lint" && $(MAKE) -C $(E2E_APP) lint
 
 check: clean install format lint build test
+
+# The OIDC simulator must never reach a deployable artefact: no API Dockerfile or source names it.
+_guard-simulator:
+	@if grep -rIl -i 'oidc-simulator' apps/api/Dockerfile apps/api/Dockerfile.with-frontend apps/api/cmd apps/api/internal --include='*.go' --include='Dockerfile*' 2>/dev/null | grep -q .; then \
+	  echo "the OIDC simulator is referenced by a deployable artefact of apps/api"; exit 1; \
+	fi
+	@echo "▶ guard: the OIDC simulator is in no deployable artefact"
 
 # ── Database ──────────────────────────────────────────────────────────────────
 # Delegate only to apps that own a database. Per-app db-add-migration,

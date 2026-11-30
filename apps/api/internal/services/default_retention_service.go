@@ -254,7 +254,8 @@ func (s *DefaultRetentionService) sweepChunkFolders(ctx context.Context, add fun
 }
 
 // deleteShortLivedRows removes expired sessions and viewer sessions, old viewer attempts, stale
-// "viewing now" rows, idle viewer identifiers and old rate events.
+// "viewing now" rows, idle viewer identifiers, old rate events and expired single sign-on
+// handshakes.
 func (s *DefaultRetentionService) deleteShortLivedRows(ctx context.Context, add func(string, int64)) error {
 	q := db.New(s.pool)
 	steps := []struct {
@@ -267,6 +268,7 @@ func (s *DefaultRetentionService) deleteShortLivedRows(ctx context.Context, add 
 		{RemovedViewerStreams, func() (int64, error) { return q.DeleteStaleViewerStreams(ctx, ViewerStreamRetention.Seconds()) }},
 		{RemovedViewers, func() (int64, error) { return q.DeleteIdleViewers(ctx, IdleViewerAge.Seconds()) }},
 		{RemovedRateEvents, func() (int64, error) { return q.DeleteOldRateEvents(ctx, RateEventRetention.Seconds()) }},
+		{RemovedOIDCStates, func() (int64, error) { return q.DeleteExpiredOidcStates(ctx) }},
 	}
 	for _, step := range steps {
 		if err := ctx.Err(); err != nil {

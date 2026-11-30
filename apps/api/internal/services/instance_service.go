@@ -18,4 +18,6 @@ type InstanceOutputs struct {
 	HasAccounts bool
 	// AutoApprove reports whether registrations are active at once.
 	AutoApprove bool
+	// SSOProviders are the enabled single sign-on providers (id and name only).
+	SSOProviders []OIDCProviderSummary
 }

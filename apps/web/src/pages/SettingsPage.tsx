@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { AppHeader } from "../components/AppHeader";
 import { Button } from "../components/Button";
 import { FormError } from "../components/FormError";
+import { SsoProvidersCard } from "../components/SsoProvidersCard";
 import * as api from "../services/api/admin";
 import type { Account } from "../services/api/auth";
 import { ApiError } from "../services/api/client";
@@ -103,8 +104,8 @@ const rowClass =
 
 /**
  * Instance settings (mockup tab "Settings", Global-ReadWrite only): the Registration, Limits and
- * Retention cards. Single sign-on arrives with its own work; the page always sends every setting
- * back, so values it does not show are kept.
+ * Retention cards, then the Single sign-on card (its own form and routes). The settings form always
+ * sends every setting back, so values it does not show are kept.
  */
 export default function SettingsPage({
   account,
@@ -303,6 +304,7 @@ export default function SettingsPage({
             <FormError message={error} />
           </div>
         </form>
+        <SsoProvidersCard />
       </main>
     </>
   );

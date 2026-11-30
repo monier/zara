@@ -1,0 +1,7 @@
+# Allow-list: the image needs the Go sources and VERSION only.
+*
+!go.mod
+!VERSION
+!cmd/
+!internal/
+**/*_test.go

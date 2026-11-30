@@ -225,8 +225,10 @@ test.describe("Files — upload, live list and download @ui", () => {
     });
     const sent: number[] = [];
     await test.step("The owner reloads in the middle; the file shows as unfinished", async () => {
-      await page.unrouteAll({ behavior: "ignoreErrors" });
+      // Reload first, while chunks 1 and 2 are still blocked: lifting the block before the reload
+      // let the upload's own retry deliver them in between (a race under load).
       await page.reload();
+      await page.unrouteAll({ behavior: "ignoreErrors" });
       await expect(shared.vaults.fileRow(spec.name)).toContainText("drop the same file again", {
         timeout: 20_000,
       });
@@ -289,8 +291,10 @@ test.describe("Files — upload, live list and download @ui", () => {
         [shared.serverId],
       );
       original = { id: row.id, manifest: row.enc_payload };
-      await page.unrouteAll({ behavior: "ignoreErrors" });
+      // Reload first, while chunks 1 and 2 are still blocked: lifting the block before the reload
+      // let the upload's own retry deliver them in between (a race under load).
       await page.reload();
+      await page.unrouteAll({ behavior: "ignoreErrors" });
       await expect(shared.vaults.fileRow(first.name)).toContainText("drop the same file again", {
         timeout: 20_000,
       });

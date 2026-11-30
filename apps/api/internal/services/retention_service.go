@@ -42,6 +42,7 @@ const (
 	RemovedViewerStreams  = "viewerStreams"
 	RemovedViewers        = "viewers"
 	RemovedRateEvents     = "rateEvents"
+	RemovedOIDCStates     = "oidcStates"
 	RemovedAccounts       = "accounts"
 	RemovedRegistrations  = "registrations"
 )

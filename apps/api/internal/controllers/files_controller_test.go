@@ -1,10 +1,16 @@
 package controllers
 
 import (
+	"bufio"
+	"bytes"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -96,4 +102,64 @@ func TestFiles_AViewerReadsChunksWithItsSessionAndWritesNone(t *testing.T) {
 	// A viewer session never reaches the owner's upload route.
 	rec, _ = send(filesRouter(&fakeVaults{}, shares), http.MethodPut, chunkPath, strings.Repeat("c", 26), map[string]string{"Cookie": ShareSessionCookieName + "=tok"})
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+}
+
+// A chunk refused before its body is read (wrong length, no such chunk, file complete, no
+// session) must still reach the client as its 4xx on a connection that stays usable. Go's server
+// does not read an unread body over 256 KiB after the handler: it answers "Connection: close" and
+// closes with the body still arriving, which the kernel turns into a reset; the client — Node's
+// fetch in e2e, a browser for the owner — sees "write ECONNRESET" instead of the refusal. A real
+// server and a raw connection show it: the whole chunk is written, the refusal is read, and a
+// second request on the same connection is answered.
+func TestFiles_ARefusedChunkIsAnsweredWithoutResettingTheConnection(t *testing.T) {
+	body := bytes.Repeat([]byte("c"), int(services.MaxChunkCiphertextSize))
+	cases := []struct {
+		name   string
+		err    error
+		cookie bool
+		status int
+	}{
+		{name: "wrong length", cookie: true, status: http.StatusUnprocessableEntity},
+		{name: "no such chunk", err: services.ErrNotFound, cookie: true, status: http.StatusNotFound},
+		{name: "file complete", err: services.ErrUploadFinished, cookie: true, status: http.StatusConflict},
+		{name: "vault full", err: &services.LimitError{Kind: services.LimitVaultBytes, Limit: services.MiB}, cookie: true, status: http.StatusUnprocessableEntity},
+		{name: "no session", status: http.StatusUnauthorized},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(filesRouter(&fakeVaults{err: tc.err}, &fakeShares{}))
+			defer server.Close()
+			conn, err := net.Dial("tcp", server.Listener.Addr().String())
+			require.NoError(t, err)
+			defer func() { _ = conn.Close() }()
+			require.NoError(t, conn.SetDeadline(time.Now().Add(10*time.Second)))
+
+			head := fmt.Sprintf("PUT %s HTTP/1.1\r\nHost: zara.test\r\nContent-Type: application/octet-stream\r\nContent-Length: %d\r\n%s: 1\r\n", chunkPath, len(body), httpx.CSRFHeader)
+			if tc.cookie {
+				head += "Cookie: " + SessionCookieName + "=standard\r\n"
+			}
+			written := make(chan error, 1)
+			go func() {
+				_, err := conn.Write(append([]byte(head+"\r\n"), body...))
+				written <- err
+			}()
+
+			reader := bufio.NewReader(conn)
+			res, err := http.ReadResponse(reader, nil)
+			require.NoError(t, err)
+			_, err = io.Copy(io.Discard, res.Body)
+			require.NoError(t, err)
+			_ = res.Body.Close()
+			assert.Equal(t, tc.status, res.StatusCode)
+			assert.False(t, res.Close, "the refusal must not close the connection under the client's body")
+			require.NoError(t, <-written, "the whole chunk is written without a reset")
+
+			_, err = conn.Write([]byte("GET /api/v1/health HTTP/1.1\r\nHost: zara.test\r\n\r\n"))
+			require.NoError(t, err)
+			next, err := http.ReadResponse(reader, nil)
+			require.NoError(t, err, "the same connection answers the next request")
+			_ = next.Body.Close()
+			assert.Equal(t, http.StatusOK, next.StatusCode)
+		})
+	}
 }

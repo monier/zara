@@ -14,7 +14,8 @@ import { setSessionEndedHandler } from "../services/api/client";
 export type AuthState =
   | { status: "loading" }
   | { status: "signedOut"; notice?: string }
-  | { status: "signedIn"; account: Account };
+  /** `locked`: a single sign-on account whose key is not in this browser yet (passphrase screen). */
+  | { status: "signedIn"; account: Account; locked: boolean };
 
 export interface AuthContextValue {
   state: AuthState;
@@ -22,6 +23,10 @@ export interface AuthContextValue {
   signIn: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
   changePassword: (current: string, next: string) => Promise<void>;
+  /** A single sign-on account's first encryption passphrase. */
+  setPassphrase: (passphrase: string) => Promise<void>;
+  /** Unlocks a single sign-on account on this browser; throws WrongPassphraseError locally. */
+  unlock: (passphrase: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -51,7 +56,7 @@ export function AuthProvider({
       .then((restored) => {
         if (!active) return;
         if (restored.kind === "signedIn")
-          setState({ status: "signedIn", account: restored.account });
+          setState({ status: "signedIn", account: restored.account, locked: restored.locked });
         else if (restored.kind === "locked")
           setState({ status: "signedOut", notice: lockedNotice });
         else setState({ status: "signedOut" });
@@ -67,12 +72,12 @@ export function AuthProvider({
 
   const register = useCallback(async (email: string, password: string) => {
     const created = await account.registerAccount(email, password);
-    setState({ status: "signedIn", account: created });
+    setState({ status: "signedIn", account: created, locked: false });
   }, []);
 
   const signIn = useCallback(async (email: string, password: string) => {
     const signedIn = await account.signIn(email, password);
-    setState({ status: "signedIn", account: signedIn });
+    setState({ status: "signedIn", account: signedIn, locked: false });
   }, []);
 
   const signOut = useCallback(async () => {
@@ -87,14 +92,28 @@ export function AuthProvider({
     async (current: string, next: string) => {
       if (state.status !== "signedIn") return;
       const updated = await account.changePassword(state.account, current, next);
-      setState({ status: "signedIn", account: updated });
+      setState({ status: "signedIn", account: updated, locked: false });
+    },
+    [state],
+  );
+
+  const setPassphrase = useCallback(async (passphrase: string) => {
+    const updated = await account.setPassphrase(passphrase);
+    setState({ status: "signedIn", account: updated, locked: false });
+  }, []);
+
+  const unlock = useCallback(
+    async (passphrase: string) => {
+      if (state.status !== "signedIn") return;
+      await account.unlockWithPassphrase(state.account, passphrase);
+      setState({ status: "signedIn", account: state.account, locked: false });
     },
     [state],
   );
 
   const value = useMemo(
-    () => ({ state, register, signIn, signOut, changePassword }),
-    [state, register, signIn, signOut, changePassword],
+    () => ({ state, register, signIn, signOut, changePassword, setPassphrase, unlock }),
+    [state, register, signIn, signOut, changePassword, setPassphrase, unlock],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

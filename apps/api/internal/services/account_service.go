@@ -23,6 +23,10 @@ type AccountService interface {
 	SignOut(ctx context.Context, sessionID pgtype.UUID) error
 	// Account returns the account behind userID with its fresh effective permissions.
 	Account(ctx context.Context, userID pgtype.UUID) (AccountOutputs, error)
+	// SignInWithIdentity signs in the account of a verified single sign-on identity, registering it
+	// under the registration rules when the identity is new. A disabled account gets
+	// ErrInvalidCredentials.
+	SignInWithIdentity(ctx context.Context, in IdentityInputs) (SignInOutputs, error)
 	// ChangeKeys replaces the auth key and the wrapped account key after a password change, clears
 	// mustChangePassword and ends the account's other sessions.
 	ChangeKeys(ctx context.Context, in ChangeKeysInputs) (AccountOutputs, error)
@@ -48,6 +52,14 @@ type RegisterInputs struct {
 type SignInInputs struct {
 	Email         string
 	AuthKey       []byte
+	ClientAddress string
+}
+
+// IdentityInputs is an identity an identity provider vouched for (ID token verified).
+type IdentityInputs struct {
+	ProviderID    pgtype.UUID
+	Subject       string
+	Email         string
 	ClientAddress string
 }
 

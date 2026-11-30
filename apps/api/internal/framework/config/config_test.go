@@ -174,3 +174,28 @@ func TestLoad_TheE2ETestClockIsOffUnlessExplicitlyEnabled(t *testing.T) {
 		assert.ErrorIs(t, err, ErrInvalidConfig, "only the explicit value turns it on: %q", value)
 	}
 }
+
+func TestLoad_ReadsThePublicURLAsAnOrigin(t *testing.T) {
+	env := validEnv()
+	cfg, err := Load(context.Background(), lookupFrom(env))
+	require.NoError(t, err)
+	assert.Empty(t, cfg.PublicURL, "single sign-on is off without PUBLIC_URL")
+	assert.False(t, cfg.OIDCAllowHTTP)
+
+	env["PUBLIC_URL"] = "https://zara.example/"
+	env["ZARA_DEV_OIDC_HTTP"] = "enabled"
+	cfg, err = Load(context.Background(), lookupFrom(env))
+	require.NoError(t, err)
+	assert.Equal(t, "https://zara.example", cfg.PublicURL)
+	assert.True(t, cfg.OIDCAllowHTTP)
+
+	for _, bad := range []string{"zara.example", "https://zara.example/app", "https://zara.example?x=1", "ftp://zara.example", "https://u:p@zara.example"} {
+		env["PUBLIC_URL"] = bad
+		_, err := Load(context.Background(), lookupFrom(env))
+		assert.ErrorIs(t, err, ErrInvalidConfig, bad)
+	}
+	env["PUBLIC_URL"] = "https://zara.example"
+	env["ZARA_DEV_OIDC_HTTP"] = "yes"
+	_, err = Load(context.Background(), lookupFrom(env))
+	assert.ErrorIs(t, err, ErrInvalidConfig)
+}

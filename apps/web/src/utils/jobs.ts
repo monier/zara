@@ -21,6 +21,7 @@ const ORDER: (keyof RemovedCounts)[] = [
   "viewerStreams",
   "viewers",
   "rateEvents",
+  "oidcStates",
 ];
 
 /** Each removed kind as words: the job's primary counts, then every other non-zero one. */

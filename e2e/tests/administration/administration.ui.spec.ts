@@ -112,7 +112,7 @@ test.describe("Administration — users and settings @ui", () => {
         await member.page.reload();
         await expect(owner.vaultsHeading).toBeVisible({ timeout: 15_000 });
         await snapPage(member.page, testInfo, 10, "approved-user-vaults");
-        await owner.signOut.click();
+        await owner.signOutAndWait();
         await new AuthPage(member.page).signIn(approvedEmail, PASSWORD);
         await expect(owner.vaultsHeading).toBeVisible({ timeout: 20_000 });
         await expect(owner.accountEmail).toHaveText(approvedEmail);
@@ -196,7 +196,7 @@ test.describe("Administration — users and settings @ui", () => {
 
       await test.step("The temporary password no longer works; the new one does", async () => {
         const auth = new AuthPage(member.page);
-        await new OwnerPage(member.page).signOut.click();
+        await new OwnerPage(member.page).signOutAndWait();
         await auth.signIn(email, temporary);
         await expect(auth.error).toHaveText(UNIFORM, { timeout: 20_000 });
         await auth.fillSignIn(email, newPassword);
@@ -498,7 +498,7 @@ test.describe("Administration — users and settings @ui", () => {
       await page.keyboard.press("Enter");
       await expect(settings.heading).toBeVisible();
       await expect(settings.save).toBeEnabled();
-      await expect(settings.cards).toHaveCount(3);
+      await expect(settings.cards).toHaveCount(4);
       await tabTo(page, settings.autoApprove);
       await tabTo(page, settings.textItem);
       await tabTo(page, settings.save);

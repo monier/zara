@@ -28,6 +28,11 @@ export class AuthPage {
     this.lockedNotice = page.getByText("Sign in again to unlock");
   }
 
+  /** The single sign-on button of a provider. */
+  ssoButton(name: string): Locator {
+    return this.page.getByRole("button", { name: `Continue with ${name}` });
+  }
+
   /** Opens the sign-in screen (or the register tab) and waits until it settles. */
   async open(tab: "signIn" | "register" = "signIn"): Promise<void> {
     await this.page.goto(tab === "register" ? "/register" : "/signin");

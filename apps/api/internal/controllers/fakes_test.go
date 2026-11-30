@@ -121,6 +121,10 @@ func (f *fakeAccounts) Account(context.Context, pgtype.UUID) (services.AccountOu
 func (f *fakeAccounts) ChangeKeys(context.Context, services.ChangeKeysInputs) (services.AccountOutputs, error) {
 	return account, f.err
 }
+func (f *fakeAccounts) SignInWithIdentity(_ context.Context, in services.IdentityInputs) (services.SignInOutputs, error) {
+	f.lastEmail = in.Email
+	return f.result()
+}
 
 // fakeVaults returns err when set, else fixed values; it records what reached it.
 type fakeVaults struct {

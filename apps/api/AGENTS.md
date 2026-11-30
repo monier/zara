@@ -32,6 +32,8 @@ Read once in `internal/framework/config`. Secrets go through `SecretProvider`
 | `TRUSTED_PROXY_HEADER` | no (empty) | Header carrying the client address set by a reverse proxy (e.g. `X-Forwarded-For`); empty = the connection peer is the client |
 | `TRUSTED_PROXY_CIDRS` | with the header | Comma-separated networks of the proxies allowed to set it; the header of any other peer is ignored |
 | `BLOB_DIR` | no (`/data/blobs`) | Folder of file chunk ciphertext: a volume shared by every instance of one schema (the retention job deletes folders with no vault row in `DB_SCHEMA`, so two schemas never share one `BLOB_DIR`). Created if absent; the API refuses to start when it is not writable |
+| `PUBLIC_URL` | for single sign-on | The instance's own origin as browsers reach it (e.g. `https://zara.example`; origin only). The redirect URI is `PUBLIC_URL` + `/api/v1/auth/oidc/callback`, never derived from a request header. Empty: single sign-on is unavailable (no button, the Settings card says so) |
+| `ZARA_DEV_OIDC_HTTP` | no (empty) | `enabled` only in the infra/local Compose files: accept `http` issuers (the OIDC simulator). Production requires `https` issuers and endpoints. Any other value refuses to start |
 | `ZARA_E2E_TEST_CLOCK` | no (empty) | `enabled` only in `infra/local/docker-compose.e2e.yaml`: the share-password clock adds the `settings` row `test.clockOffsetSeconds`. Any other value refuses to start; the image and the dev stack never set it |
 
 ## Database
@@ -120,6 +122,12 @@ Read once in `internal/framework/config`. Secrets go through `SecretProvider`
   chunks of an unfinished file (the browser re-seals and compares them before resuming).
 - Chunk routes take raw `application/octet-stream` bodies capped at the chunk's exact length
   (`http.MaxBytesReader`), never `DecodeJSON`. A proxy in front must accept 4 MiB + 16 byte bodies.
+- A body refused before it is read (wrong length, no such chunk, file complete, vault full, no
+  session) is read to its end after the handler by `httpx.DrainUnreadBody` on `/api`, bounded by
+  `services.MaxChunkCiphertextSize`: otherwise Go closes the connection under a body over 256 KiB
+  and the client sees a reset instead of the refusal (Go test
+  `TestFiles_ARefusedChunkIsAnsweredWithoutResettingTheConnection`). Bodies declared longer are
+  not read.
 - Deleting a file item, a vault or an account removes chunks after the commit (`removeBlobs`, a
   failure is logged); the vault retention job sweeps what a failed removal left (folders with no
   vault row, staging files older than a day) and uploads idle for 24 h.
@@ -151,8 +159,39 @@ Read once in `internal/framework/config`. Secrets go through `SecretProvider`
   viewers 48 h, viewer streams 10 min, rate events 2 × the longest rate window.
 - Pause: `job_schedules.paused_at`, read by the periodic constructor (no insertion) and again by
   the service for `trigger = schedule` (records `skipped`). Permission: `Global-ReadWrite` through
-  the `/admin` sub-router (deviation D-5). Draft 9 must add expired `oidc_states` to the vault job
-  and set `last_sign_in_at` on SSO sign-ins.
+  the `/admin` sub-router (deviation D-5). The vault job also sweeps expired `oidc_states`
+  (`oidcStates`); SSO sign-ins set `last_sign_in_at` like password sign-ins.
+
+## Single sign-on
+
+- Plan sections 5, 6.1 and 11, assumption A-5. `services.OIDCProviderService`
+  (`DefaultOIDCProviderService`): providers' CRUD for `/admin/oidc-providers` (PUT = every field,
+  `clientSecret` omitted keeps the stored one, `""` removes it); the secret is sealed by
+  `security.SecretBox` (AES-256-GCM, key = HKDF(`APP_SECRET`, purpose), AAD = provider id) and never
+  returned (`clientSecretSet`). Issuers are validated by `ValidateIssuer` (https unless
+  `ZARA_DEV_OIDC_HTTP`). A provider with accounts cannot be removed nor its issuer changed
+  (`409 PROVIDER_IN_USE`) — subjects are unique only within one issuer.
+- `services.SSOService` (`DefaultSSOService`), entry layer `controllers.SSOController`
+  (navigations answered with redirects): `Start` stores the handshake in `oidc_states` (keyed hashes
+  of state, nonce and the browser binding; PKCE verifier sealed; 10 minutes) and returns the
+  authorisation URL; `Complete` consumes it with `ConsumeOidcState` (`DELETE … RETURNING` — single
+  use, any instance), checks the `zara_sso` binding, exchanges the code (`golang.org/x/oauth2`,
+  client secret by HTTP basic or none for a public client), verifies the ID token with
+  `github.com/coreos/go-oidc/v3` (JWKS signature, issuer, audience = client id, expiry) and the
+  nonce, then calls `AccountService.SignInWithIdentity`. Discovery and keys are fetched per flow —
+  no cache. Every refusal is `*services.SSORefusal` (`errors.Is(err, ErrSSORefused)`); its reason
+  is logged, never a token, code, state or secret; the browser gets `/signin?sso=failed`
+  (`?sso=limited` past `SSOStartRule`, 30 starts per address per 10 minutes).
+- Accounts: `SignInWithIdentity` finds the account by `(oidc_provider_id, oidc_subject)` only — the
+  email never links accounts (`GetUserByEmail` reads password accounts only; the email index is
+  unique among password accounts). A new identity is registered by the same `insertUser` decision as
+  a password registration (advisory lock `7361001`: first account → SuperAdmin; otherwise pending
+  unless automatic approval), counted by `RegisterRule`. Disabled → `ErrInvalidCredentials`.
+- Encryption passphrase: an SSO account starts with no key material. `PUT /auth/keys` without
+  `currentAuthKey` sets it once (`SetFirstUserKeys`, only while `auth_hash` and the wrapped key are
+  null; otherwise `409 KEYS_ALREADY_SET`); later changes prove the current passphrase like a
+  password change. The SSO account's auth key never signs in by email (`SignIn` refuses non-password
+  accounts).
 
 ## Sharing (viewer side)
 
@@ -193,7 +232,7 @@ Read once in `internal/framework/config`. Secrets go through `SecretProvider`
 
 Nothing that matters lives in process memory: no in-process cache, limiter or generated secret.
 Sessions, rate-limit events, the instance salt, vaults and their live-update `seq`, job runs,
-schedules' pause switches and River's leadership are rows;
+schedules' pause switches, single sign-on handshakes and providers, and River's leadership are rows;
 expiry and rate windows use the database clock so instances agree. Live updates travel through
 PostgreSQL `NOTIFY`, so a change on any instance reaches streams on every instance.
 The only per-process state is "this instance has finished migrating", which gates readiness, and

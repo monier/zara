@@ -16,6 +16,9 @@ import (
 const (
 	FileChunkSize int64 = 4 * MiB
 	ChunkTagSize  int64 = 16
+	// MaxChunkCiphertextSize is the longest chunk body (a full chunk and its tag), the bound of
+	// what the API reads of a request body it refuses (httpx.DrainUnreadBody).
+	MaxChunkCiphertextSize = FileChunkSize + ChunkTagSize
 	// HardMaxFileBytes is the ceiling of limits.fileBytes (plan section 9.1): 2 GiB, 512 chunks.
 	HardMaxFileBytes = 2 * GiB
 	// MaxManifestBytes caps a file manifest's ciphertext (name, type, sizes, file key).

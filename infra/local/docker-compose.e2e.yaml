@@ -34,6 +34,14 @@ services:
       # The chunk volume the API instances share, for assertions on what is stored (no plaintext,
       # chunks deleted) and for the tampering scenarios. Never used by the product itself.
       E2E_BLOB_DIR: /blobs
+      # Single sign-on against the OIDC simulator (dev and e2e only): the browser and the runner reach
+      # its page on the e2e network; zara-e2e is its confidential test client, zara-public a public one.
+      E2E_SIMULATOR_URL: http://oidc-simulator:8080
+      E2E_SIMULATOR_CLIENT_ID: zara-e2e
+      E2E_SIMULATOR_CLIENT_SECRET: e2e-simulator-client-secret-7d41
+      # An instance on its own empty schema for "the first SSO sign-in becomes SuperAdmin".
+      E2E_EMPTY_URL: http://api-empty:8080
+      E2E_EMPTY_SCHEMA: ${DB_SCHEMA}_sso
     volumes:
       # The host target is mounted onto the container's artifacts dir: LOCAL_FOLDER delivery is the mount.
       - ${E2E_ARTIFACTS_HOST_DIR:-../../e2e/artifacts}:/app/artifacts
@@ -45,6 +53,18 @@ services:
         condition: service_healthy
       api-race:
         condition: service_healthy
+      api-empty:
+        condition: service_healthy
+      oidc-simulator:
+        condition: service_healthy
+
+  # The OIDC simulator on the e2e network only: its sign-in page is opened by the browser inside the
+  # e2e container at the same address the API uses.
+  oidc-simulator:
+    ports: !reset []
+    environment:
+      SIMULATOR_BROWSER_URL: http://oidc-simulator:8080
+      SIMULATOR_CLIENTS: zara-e2e:e2e-simulator-client-secret-7d41,zara-public
 
   # Ephemeral, disjoint database: its own name and no named volume.
   postgres:
@@ -67,6 +87,8 @@ services:
       # e2e only: the share-password clock follows the offset the suite writes to the database
       # (settings key test.clockOffsetSeconds). Never set in docker-compose.yaml or in the image.
       ZARA_E2E_TEST_CLOCK: enabled
+      # The origin the e2e browser uses (scripts/forward.mjs), so the redirect URI comes back here.
+      PUBLIC_URL: http://localhost:5600
 
   # Same image and database as `api`, separate process (see E2E_PEER_URL above).
   api-peer:
@@ -81,6 +103,7 @@ services:
       # e2e only: the share-password clock follows the offset the suite writes to the database
       # (settings key test.clockOffsetSeconds). Never set in docker-compose.yaml or in the image.
       ZARA_E2E_TEST_CLOCK: enabled
+      PUBLIC_URL: http://localhost:5600
     depends_on:
       postgres:
         condition: service_healthy
@@ -105,6 +128,27 @@ services:
       # e2e only: the share-password clock follows the offset the suite writes to the database
       # (settings key test.clockOffsetSeconds). Never set in docker-compose.yaml or in the image.
       ZARA_E2E_TEST_CLOCK: enabled
+    depends_on:
+      postgres:
+        condition: service_healthy
+      blobs-init:
+        condition: service_healthy
+
+  # Same image, its own empty schema: the first single sign-on of an instance (see E2E_EMPTY_URL).
+  # Reached by the runner only, so its redirect URI names its own address on the e2e network.
+  api-empty:
+    extends:
+      file: docker-compose.yaml
+      service: api
+    ports: !reset []
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}_e2e?sslmode=disable
+      DB_SCHEMA: ${DB_SCHEMA}_sso
+      # Its own chunk folder: a BLOB_DIR belongs to exactly one schema (see api-race).
+      BLOB_DIR: /data/blobs/sso
+      TRUSTED_PROXY_HEADER: X-Forwarded-For
+      TRUSTED_PROXY_CIDRS: 0.0.0.0/0,::/0
+      PUBLIC_URL: http://api-empty:8080
     depends_on:
       postgres:
         condition: service_healthy

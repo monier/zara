@@ -8,6 +8,7 @@
 |---|---|---|---|
 | api | Layered | without | controllers |
 | web | Layered | n/a | n/a |
+| oidc-simulator (dev and e2e only) | Layered (single package) | without | handlers |
 
 ## Apps and interactions
 
@@ -19,12 +20,15 @@ graph TD
     Adminer["Adminer :2600<br/>(dev tool)"]
     Allure["Allure dashboard :2601<br/>(dev tool)"]
     E2E["e2e runner (Playwright)<br/>ephemeral zara-e2e project"]
+    SIM["oidc-simulator :5601<br/>dev and e2e only, never deployed"]
 
     Browser -- "same origin: HTML, assets, JSON" --> API
     API -. "server-sent events (owner and viewer streams)" .-> Browser
     API -- "pgx pool, search_path=zara" --> DB
     DB -. "NOTIFY zara.vault_events → every instance" .-> API
     Adminer --> DB
+    Browser -- "SSO: sign-in page (navigation)" --> SIM
+    API -- "SSO: discovery, token, keys (server to provider)" --> SIM
     E2E -- "localhost:5600 → api:8080" --> API
     E2E -. "assertions only (zara_e2e)" .-> DB
     E2E -. "allure-results (bind mount)" .-> Allure
@@ -141,7 +145,9 @@ graph TD
   temporary file in the origin-private file system, else memory below 256 MiB, else says it
   cannot; a failure or cancel leaves nothing behind. Deleting a file item, a vault, or an account
   (deleted or reset) removes the chunks after the commit. Chunk bodies are at most 4 MiB + 16 bytes:
-  a reverse proxy in front must allow that body size. In Compose, the `blobs` volume is shared by
+  a reverse proxy in front must allow that body size. A body the API refuses before reading it
+  (wrong length, missing chunk, finished file, full vault, no session) is still read to its end,
+  up to that bound, so the client receives the refusal rather than a connection reset. In Compose, the `blobs` volume is shared by
   every API instance; the idle `blobs-init` (busybox) service gives it to the API's non-root user
   first.
 - Retention jobs (plan section 9.2): River periodic jobs, durable in PostgreSQL. Every API
@@ -172,5 +178,36 @@ graph TD
   `Global-ReadWrite` only (deviation D-5); the Jobs page polls them. A `BLOB_DIR` belongs to exactly
   one database schema (the orphan sweep compares folders with that schema's vaults): the e2e
   `api-race` instance uses its own `BLOB_DIR` inside the shared volume.
-- Planned (later drafts): an `oidc-simulator` app (port 5601) for single sign-on in development
-  and e2e.
+- Single sign-on (OpenID Connect, plan sections 5, 6.1 and 11): providers are rows of
+  `oidc_providers`, managed by `Global-ReadWrite` in Settings (`/api/v1/admin/oidc-providers`,
+  plan's PATCH mapped to PUT); the client secret is sealed with AES-256-GCM under a key derived
+  from `APP_SECRET` (`security.SecretBox`) and never returned (`clientSecretSet`). The sign-in
+  screen shows one button per enabled provider (`GET /config` → `ssoProviders`: id and name). The
+  button navigates to `GET /api/v1/auth/oidc/{providerId}/start`, which stores a single-use
+  handshake in `oidc_states` (keyed hashes of `state`, `nonce` and a browser binding, the PKCE
+  verifier sealed, 10 minutes), sets the binding cookie `zara_sso` (`Path=/api/v1/auth/oidc`) and
+  redirects to the provider with PKCE S256 and the exact redirect URI `PUBLIC_URL` +
+  `/api/v1/auth/oidc/callback`. The callback — on any instance — deletes the handshake in the
+  statement that reads it, checks the binding, exchanges the code (client secret by HTTP basic, or
+  none for a public client), verifies the ID token (signature through the provider's JWKS,
+  issuer, audience, expiry; go-oidc) and the nonce, then signs in the account of
+  `(provider, subject)` — the email is informational and never links accounts. A new identity
+  registers under the password rules (first account → SuperAdmin under the same advisory lock;
+  otherwise pending unless automatic approval is on); `last_sign_in_at` is recorded for account
+  retention. Discovery and keys are fetched per flow: nothing is cached. Issuers must be https
+  except with `ZARA_DEV_OIDC_HTTP=enabled` (local Compose files only). Any failure sends the
+  browser to `/signin?sso=failed` (the reason is logged, never a token, code or secret).
+- Encryption passphrase (assumption A-5): an SSO account has no password, so after its first
+  approved sign-in the browser asks for a separate passphrase, derives the same key material as a
+  registration (Argon2id → auth key and KEK, a new account key wrapped under the KEK) and sends it
+  with `PUT /auth/keys` without `currentAuthKey` (allowed once, while the account has no key; later
+  changes prove the current passphrase). On a new browser the passphrase screen unwraps the stored
+  account key locally — a wrong passphrase fails to unwrap, nothing is sent — and keeps it in
+  IndexedDB until sign-out. The SSO account's auth key never signs in by email.
+- `apps/oidc-simulator` (Go, standard library only) stands in for an identity provider in the local
+  and e2e stacks — discovery, JWKS (RS256 key created at start), an authorisation page to pick or
+  type the identity and a token behaviour (valid, wrong nonce, wrong audience, another issuer,
+  expired, bad signature), and a token endpoint with PKCE and client authentication. Its issuer
+  (`http://oidc-simulator:8080`) is what the API calls; the browser opens its page on
+  `localhost:5601` (dev) or the e2e network. It is in no API image and no production path
+  (`make lint` guards it).

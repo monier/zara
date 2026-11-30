@@ -14,13 +14,21 @@ const instanceSaltKey = "instance.salt"
 
 // DefaultInstanceService reads the instance facts from the database on every call (no cache).
 type DefaultInstanceService struct {
-	pool   *pgxpool.Pool
-	policy RegistrationPolicy
+	pool      *pgxpool.Pool
+	policy    RegistrationPolicy
+	providers OIDCProviderService
 }
 
 // NewInstanceService returns the instance service.
 func NewInstanceService(pool *pgxpool.Pool, policy RegistrationPolicy) *DefaultInstanceService {
 	return &DefaultInstanceService{pool: pool, policy: policy}
+}
+
+// WithSSO lists the enabled single sign-on providers in the configuration; nil (the default, or
+// PUBLIC_URL unset) lists none.
+func (s *DefaultInstanceService) WithSSO(providers OIDCProviderService) *DefaultInstanceService {
+	s.providers = providers
+	return s
 }
 
 // Config implements InstanceService.
@@ -42,5 +50,12 @@ func (s *DefaultInstanceService) Config(ctx context.Context) (InstanceOutputs, e
 	if err != nil {
 		return InstanceOutputs{}, fmt.Errorf("registration policy: %w", err)
 	}
-	return InstanceOutputs{InstanceSalt: salt, KdfParams: DefaultKdfParams, HasAccounts: exists, AutoApprove: autoApprove}, nil
+	providers := []OIDCProviderSummary{}
+	if s.providers != nil {
+		if providers, err = s.providers.Enabled(ctx); err != nil {
+			return InstanceOutputs{}, err
+		}
+	}
+	return InstanceOutputs{InstanceSalt: salt, KdfParams: DefaultKdfParams, HasAccounts: exists, AutoApprove: autoApprove,
+		SSOProviders: providers}, nil
 }

@@ -24,6 +24,10 @@ type RouterDeps struct {
 	AdminJobs *AdminJobsController
 	// Vaults serves the owner routes and the owner stream (plan sections 5 and 7).
 	Vaults *VaultsController
+	// SSO serves the single sign-on navigations (plan section 5).
+	SSO *SSOController
+	// AdminOIDCProviders serves the single sign-on provider administration.
+	AdminOIDCProviders *AdminOIDCProvidersController
 	// Share serves the viewer routes and the viewer stream (plan sections 5, 6.2 and 7).
 	Share *ShareController
 	// WebApp serves the built single-page app for every path outside /api.
@@ -33,7 +37,7 @@ type RouterDeps struct {
 // NewRouter returns the whole HTTP surface: the API under /api (never shadowed by the web app, and
 // answering unknown routes with the envelope) and the web app everywhere else.
 //
-// Access: health, readiness and config are public; prelogin, register and login are public but
+// Access: health, readiness, config and the single sign-on navigations are public; prelogin, register and login are public but
 // rate-limited; every other route needs a session; vaults need Vault-Read / Vault-Write (and are
 // the owner's own), administration needs Global-ReadWrite. An account that must change its password
 // reaches only /auth/me, /auth/keys and /auth/logout.
@@ -43,7 +47,9 @@ func NewRouter(deps RouterDeps) http.Handler {
 	root.Use(httpx.SecurityHeaders, httpx.RequestLogger(deps.Logger), httpx.Recoverer(deps.Logger))
 
 	root.Route("/api", func(api chi.Router) {
-		api.Use(httpx.NoStore)
+		// A refused request body is read to its end (bounded by the longest chunk) so the refusal
+		// reaches the client instead of a connection reset (httpx.DrainUnreadBody).
+		api.Use(httpx.NoStore, httpx.DrainUnreadBody(services.MaxChunkCiphertextSize))
 		api.NotFound(func(w http.ResponseWriter, _ *http.Request) {
 			httpx.Failure(w, http.StatusNotFound, httpx.CodeNotFound, "No such route.")
 		})
@@ -55,6 +61,11 @@ func NewRouter(deps RouterDeps) http.Handler {
 			v1.Get("/health", deps.Health.Health)
 			v1.Get("/ready", deps.Health.Ready)
 			v1.Get("/config", deps.Config.Get)
+
+			// Single sign-on: browser navigations answered with redirects. The start stores a
+			// single-use handshake; the callback consumes it on whichever instance it lands.
+			v1.Get("/auth/oidc/{providerId}/start", deps.SSO.Start)
+			v1.Get("/auth/oidc/callback", deps.SSO.Callback)
 
 			// Viewer routes: no account, addressed by tag, read-only (no route changes content).
 			// hello and unlock are writes of the attempt counters only, behind the anti-forgery
@@ -118,6 +129,7 @@ func NewRouter(deps RouterDeps) http.Handler {
 					admin.Get("/jobs", deps.AdminJobs.List)
 					admin.Get("/job-runs", deps.AdminJobs.Runs)
 					admin.Get("/job-runs/{id}", deps.AdminJobs.Run)
+					admin.Get("/oidc-providers", deps.AdminOIDCProviders.List)
 					admin.Group(func(writes chi.Router) {
 						writes.Use(httpx.RequireCSRFHeader)
 						writes.Post("/users", deps.AdminUsers.Create)
@@ -128,6 +140,9 @@ func NewRouter(deps RouterDeps) http.Handler {
 						writes.Put("/settings", deps.AdminSettings.Put)
 						writes.Put("/jobs/{key}", deps.AdminJobs.SetEnabled)
 						writes.Post("/jobs/{key}/run", deps.AdminJobs.RunNow)
+						writes.Post("/oidc-providers", deps.AdminOIDCProviders.Create)
+						writes.Put("/oidc-providers/{id}", deps.AdminOIDCProviders.Update)
+						writes.Delete("/oidc-providers/{id}", deps.AdminOIDCProviders.Delete)
 					})
 				})
 			})

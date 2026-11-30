@@ -16,8 +16,11 @@ relays ciphertext only.
 | `Standard` | `Vault-Read`, `Vault-Write` | Own vaults only |
 | Viewer | none (no account) | Read and download one vault, with its link and password |
 
-The first account registered on an instance becomes `SuperAdmin`; later registrations wait for
-approval unless automatic approval is on.
+The first account registered on an instance — by password or by single sign-on — becomes
+`SuperAdmin`; later registrations wait for approval unless automatic approval is on. Single sign-on
+(OpenID Connect providers configured in Settings) identifies an account by provider and subject;
+such an account also sets an encryption passphrase, because the identity provider cannot hold its
+keys.
 
 ## Key numbers
 

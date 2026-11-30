@@ -20,7 +20,10 @@ download. Everything is encrypted in the browser — the server stores and relay
 > downloadable as soon as they are complete, every chunk verified on the way down; retention —
 > expired vaults are deleted every minute (rows, chunks, and open pages told at once), accounts not
 > signed in for 90 days (never a SuperAdmin) daily, with a Jobs page for SuperAdmins (schedule,
-> pause, Run now, run history). Single sign-on arrives in the next step.
+> pause, Run now, run history); single sign-on — OpenID Connect providers managed in Settings, one
+> button each on the sign-in screen (authorisation code with PKCE, state and nonce kept in
+> PostgreSQL, the ID token verified), the account identified by provider and subject, and a separate
+> encryption passphrase that never leaves the browser (the identity provider cannot hold the keys).
 
 ---
 
@@ -30,6 +33,7 @@ download. Everything is encrypted in the browser — the server stores and relay
 |---|---|
 | `apps/api/` | Go backend — the HTTP API under `/api/v1`, and the host of the built web app |
 | `apps/web/` | React + TypeScript + Vite + Tailwind single-page app |
+| `apps/oidc-simulator/` | **Development and e2e only, never deployed** — a stand-in OpenID Connect provider for single sign-on |
 | `e2e/` | Containerised Playwright suite (`make e2e-run`) |
 | `tools/` | Adminer and the Allure dashboard (ai-assist tool snapshots, dev stack only) |
 | `docs/` | Architecture and database diagrams |
@@ -60,6 +64,7 @@ Then open http://localhost:5600. `make shutdown` stops the stack.
 | URL | What |
 |---|---|
 | http://localhost:5600 | Zara (the API serves the web app; the API itself is under `/api/v1`) |
+| http://localhost:5601 | OIDC simulator (dev only): add it in Settings → Single sign-on with issuer `http://oidc-simulator:8080`, client id `zara-dev`, secret `dev-simulator-client-secret` |
 | http://localhost:2600 | Adminer (database UI, auto-login) |
 | http://localhost:2601 | Allure dashboard (latest e2e run and trend) |
 
@@ -72,8 +77,10 @@ For frontend work with hot reload: keep the stack running and run `npm run dev` 
 
 All configuration comes from the environment (`.env`, synced from `.env.example` by
 `make init-env`). The API **refuses to start without `APP_SECRET`** and never generates secrets at
-boot, so any number of instances share the same configuration. See `apps/api/AGENTS.md` for every
-variable.
+boot, so any number of instances share the same configuration. Single sign-on needs `PUBLIC_URL`
+(the instance's own origin, e.g. `https://zara.example`), from which the redirect URI
+`<PUBLIC_URL>/api/v1/auth/oidc/callback` is built; identity providers must use https. See
+`apps/api/AGENTS.md` for every variable.
 
 ---
 

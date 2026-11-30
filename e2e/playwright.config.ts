@@ -9,6 +9,10 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: true,
   retries: 0,
+  // Whole-test budget. UI scenarios sign in several accounts, each running Argon2id in the
+  // browser, on a shared container VM: 20–35 s is normal, so the 30 s default fails at random.
+  // Assertion timeouts are unchanged, so a broken page still fails fast.
+  timeout: 90_000,
   reporter: [
     ["list"],
     ["html", { outputFolder: path.join(RUN_DIR, "reports"), open: "never" }],

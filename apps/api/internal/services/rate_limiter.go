@@ -30,6 +30,8 @@ var (
 	// ShareMissRule: 20 unknown or expired tags per address per hour; past it, every hello and
 	// unlock from the address is refused, known tag or not, so the refusal reveals nothing.
 	ShareMissRule = RateRule{Kind: "share-miss", Limit: 20, Window: time.Hour}
+	// SSOStartRule: 30 single sign-on starts per address per 10 minutes (each stores a handshake).
+	SSOStartRule = RateRule{Kind: "sso-start", Limit: 30, Window: 10 * time.Minute}
 )
 
 // RateLimiter counts events in the database, so every instance shares one count and a restart

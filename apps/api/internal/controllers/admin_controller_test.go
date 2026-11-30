@@ -46,6 +46,10 @@ var adminRoutes = []struct{ method, path, body string }{
 	{http.MethodPost, "/api/v1/admin/jobs/vault-retention/run", ""},
 	{http.MethodGet, "/api/v1/admin/job-runs", ""},
 	{http.MethodGet, "/api/v1/admin/job-runs/7", ""},
+	{http.MethodGet, "/api/v1/admin/oidc-providers", ""},
+	{http.MethodPost, "/api/v1/admin/oidc-providers", `{"name":"Company SSO","issuer":"https://id.example.com","clientId":"zara","clientSecret":"s","enabled":true}`},
+	{http.MethodPut, "/api/v1/admin/oidc-providers/" + userID, `{"name":"Company SSO","issuer":"https://id.example.com","clientId":"zara","enabled":false}`},
+	{http.MethodDelete, "/api/v1/admin/oidc-providers/" + userID, ""},
 }
 
 func TestAdministration_EveryRouteNeedsGlobalReadWrite(t *testing.T) {

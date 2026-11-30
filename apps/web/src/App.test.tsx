@@ -74,7 +74,11 @@ describe("allowedPath (route guard)", () => {
     for (const path of ["/", "/vaults/abc", "/signin"]) {
       expect(
         allowedPath(
-          { status: "signedIn", account: user({ status: "pending", permissions: [] }) },
+          {
+            status: "signedIn",
+            locked: false,
+            account: user({ status: "pending", permissions: [] }),
+          },
           path,
         ),
       ).toBe("/pending");
@@ -83,21 +87,44 @@ describe("allowedPath (route guard)", () => {
 
   it("forces the password change first", () => {
     expect(
-      allowedPath({ status: "signedIn", account: user({ mustChangePassword: true }) }, "/"),
+      allowedPath(
+        { status: "signedIn", locked: false, account: user({ mustChangePassword: true }) },
+        "/",
+      ),
     ).toBe("/change-password");
   });
 
   it("keeps the administration for Global-ReadWrite", () => {
     const admin = user({ role: "SuperAdmin", permissions: ["Global-ReadWrite"] });
     for (const path of ["/users", "/settings"]) {
-      expect(allowedPath({ status: "signedIn", account: user() }, path)).toBe("/");
-      expect(allowedPath({ status: "signedIn", account: admin }, path)).toBe(path);
+      expect(allowedPath({ status: "signedIn", locked: false, account: user() }, path)).toBe("/");
+      expect(allowedPath({ status: "signedIn", locked: false, account: admin }, path)).toBe(path);
     }
   });
 
+  it("holds a single sign-on account without its key here on the passphrase screen", () => {
+    const sso = user({ authMethod: "oidc" });
+    for (const path of ["/", "/vaults/abc", "/settings"]) {
+      expect(allowedPath({ status: "signedIn", locked: true, account: sso }, path)).toBe("/unlock");
+    }
+    expect(allowedPath({ status: "signedIn", locked: false, account: sso }, "/unlock")).toBe("/");
+    expect(
+      allowedPath(
+        {
+          status: "signedIn",
+          locked: true,
+          account: user({ authMethod: "oidc", status: "pending" }),
+        },
+        "/unlock",
+      ),
+    ).toBe("/pending");
+  });
+
   it("sends an active owner from the account screens to the vault list", () => {
-    expect(allowedPath({ status: "signedIn", account: user() }, "/signin")).toBe("/");
-    expect(allowedPath({ status: "signedIn", account: user() }, "/")).toBe("/");
+    expect(allowedPath({ status: "signedIn", locked: false, account: user() }, "/signin")).toBe(
+      "/",
+    );
+    expect(allowedPath({ status: "signedIn", locked: false, account: user() }, "/")).toBe("/");
   });
 });
 

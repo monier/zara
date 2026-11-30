@@ -33,6 +33,9 @@ const (
 // AuthMethodPassword marks an account signing in with a password-derived auth key.
 const AuthMethodPassword = "password"
 
+// AuthMethodOIDC marks an account signing in through an OpenID Connect provider (plan section 6.1).
+const AuthMethodOIDC = "oidc"
+
 // Principal is the caller of an authenticated request, resolved from its session on every request.
 type Principal struct {
 	SessionID          pgtype.UUID

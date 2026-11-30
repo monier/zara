@@ -20,11 +20,13 @@ export interface Account {
   email: string;
   role: string;
   status: AccountStatus;
+  /** "password" or "oidc" (single sign-on). */
   authMethod: string;
   mustChangePassword: boolean;
   permissions: string[];
   kdfSalt: string;
   kdfParams: KdfParams;
+  /** Empty for a single sign-on account that has not set its encryption passphrase yet. */
   wrappedAccountKey: string;
 }
 
@@ -51,10 +53,18 @@ export const logout = () => apiRequest<null>("POST", "/auth/logout");
 export const me = () =>
   apiRequest<{ account: Account }>("GET", "/auth/me", undefined, { session: true });
 
-export const setKeys = (currentAuthKey: string, keys: KeyMaterial) =>
+/**
+ * Sets or re-wraps the account key. `currentAuthKey` proves the current password or passphrase;
+ * it is omitted only for a single sign-on account's first passphrase.
+ */
+export const setKeys = (currentAuthKey: string | undefined, keys: KeyMaterial) =>
   apiRequest<{ account: Account }>(
     "PUT",
     "/auth/keys",
-    { currentAuthKey, ...keys },
+    currentAuthKey === undefined ? keys : { currentAuthKey, ...keys },
     { session: true },
   );
+
+/** Where the browser goes to sign in with a provider: a full navigation, never a fetch. */
+export const ssoStartPath = (providerId: string) =>
+  `/api/v1/auth/oidc/${encodeURIComponent(providerId)}/start`;

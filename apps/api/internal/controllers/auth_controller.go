@@ -17,7 +17,7 @@ const (
 	messageRateLimited        = "Too many attempts from this address. Please wait and try again."
 )
 
-// AuthController serves the account routes of plan section 5 (except single sign-on).
+// AuthController serves the account routes of plan section 5 (single sign-on: SSOController).
 type AuthController struct {
 	accounts  services.AccountService
 	validator *validation.Validator
@@ -171,6 +171,8 @@ func (c *AuthController) fail(w http.ResponseWriter, r *http.Request, err error)
 		httpx.Failure(w, http.StatusUnauthorized, CodeInvalidCredentials, messageInvalidCredentials)
 	case errors.Is(err, services.ErrCurrentKeyIncorrect):
 		httpx.Failure(w, http.StatusUnprocessableEntity, CodeCurrentPasswordIncorrect, "The current password is incorrect.")
+	case errors.Is(err, services.ErrKeysAlreadySet):
+		httpx.Failure(w, http.StatusConflict, CodeKeysAlreadySet, "This account already has an encryption passphrase.")
 	case errors.Is(err, services.ErrEmailTaken):
 		httpx.Failure(w, http.StatusConflict, httpx.CodeConflict, "An account with this email already exists. Sign in instead.")
 	case errors.Is(err, services.ErrRateLimited):

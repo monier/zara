@@ -13,13 +13,18 @@ web app with an SPA fallback.
 |---|---|
 | `GET /api/v1/health` | Always `200`: `{app, version, state: Healthy\|Degraded, dependencies: [{name, available}]}` |
 | `GET /api/v1/ready` | `200` once PostgreSQL answers and migrations are applied, otherwise `503 SERVICE_UNAVAILABLE` |
-| `GET /api/v1/config` | Public: `{instanceSalt, kdfParams, ssoProviders, hasAccounts, autoApprove}` |
+| `GET /api/v1/config` | Public: `{instanceSalt, kdfParams, ssoProviders: [{id, name}] (enabled only), hasAccounts, autoApprove}` |
 | `POST /api/v1/auth/prelogin` | `{email}` → `{kdfSalt, kdfParams}` (a stable fake for an unknown email); 30 per address per 10 min |
 | `POST /api/v1/auth/register` | `{email, authKey, kdfSalt, kdfParams, wrappedAccountKey}` → `201 {account}` + session cookie; first account = active SuperAdmin, later = pending Standard; 5 per address per hour (`429`); `409` for a taken email |
 | `POST /api/v1/auth/login` | `{email, authKey}` → `{account}` + session cookie; wrong key, unknown email and disabled account = one `401 INVALID_CREDENTIALS`; 10 failures per address per 15 min |
 | `POST /api/v1/auth/logout` | Ends the session, clears the cookie (idempotent) |
 | `GET /api/v1/auth/me` | Session: `{account}` with fresh permissions and the caller's wrapped key material |
-| `PUT /api/v1/auth/keys` | Session: `{currentAuthKey, authKey, kdfSalt, kdfParams, wrappedAccountKey}` — password change; ends other sessions; `422 CURRENT_PASSWORD_INCORRECT` |
+| `PUT /api/v1/auth/keys` | Session: `{currentAuthKey, authKey, kdfSalt, kdfParams, wrappedAccountKey}` — password or passphrase change; ends other sessions; `422 CURRENT_PASSWORD_INCORRECT`. Without `currentAuthKey`: a single sign-on account's first encryption passphrase (once; `409 KEYS_ALREADY_SET`) |
+| `GET /api/v1/auth/oidc/{providerId}/start` | Public navigation: stores a single-use handshake (state, nonce, PKCE) and redirects to the enabled provider with the `zara_sso` binding cookie; failures redirect to `/signin?sso=failed` (`?sso=limited`: 30 per address per 10 min) |
+| `GET /api/v1/auth/oidc/callback` | Public navigation, any instance: consumes the handshake, exchanges the code, verifies the ID token (signature, issuer, audience, expiry, nonce), signs in `(provider, subject)` — registering it under the registration rules — sets the session cookie and redirects to `/`; any failure → `/signin?sso=failed` |
+| `GET /api/v1/admin/oidc-providers` | `Global-ReadWrite`: `{providers: [{id, name, issuer, clientId, clientSecretSet, enabled, accounts}], redirectUri}` — never the secret; `redirectUri` null without `PUBLIC_URL` |
+| `POST /api/v1/admin/oidc-providers`, `PUT /api/v1/admin/oidc-providers/{id}` | `{name, issuer, clientId, clientSecret?, enabled}` → `{provider}` (plan's PATCH = PUT; an omitted secret is kept); `400 VALIDATION_ERROR` (https issuer), `409 PROVIDER_IN_USE` (issuer change with accounts) |
+| `DELETE /api/v1/admin/oidc-providers/{id}` | Removes a provider without accounts; `409 PROVIDER_IN_USE` otherwise |
 | `GET /api/v1/admin/users` | `Global-ReadWrite`: `?status=&skip=&take=`, pending first, paged; items `{id, email, role, status, authMethod, mustChangePassword, lastAdministrator, createdAt, lastSignInAt}` — never key material |
 | `POST /api/v1/admin/users` | `{email, role, authKey, kdfSalt, kdfParams, wrappedAccountKey}` (from a temporary password generated in the administrator's browser) → `201 {user}`: active, must change its password; `409 EMAIL_TAKEN` |
 | `PUT /api/v1/admin/users/{id}` | `{email, role, status: active\|disabled}` → `{user}`; disabling revokes every session; `409 LAST_ADMINISTRATOR`, `OWN_ACCOUNT` (self-disable), `ACCOUNT_PENDING`, `EMAIL_TAKEN` |

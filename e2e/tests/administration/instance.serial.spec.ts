@@ -54,7 +54,7 @@ test.describe("Administration — instance-wide settings and the last SuperAdmin
       });
 
       await test.step("A new registration lands on the vault list, not on the waiting screen", async () => {
-        await new OwnerPage(page).signOut.click();
+        await new OwnerPage(page).signOutAndWait();
         const auth = new AuthPage(page);
         await auth.open("register");
         await expect(page.getByText("An administrator approves new registrations.")).toHaveCount(0);

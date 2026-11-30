@@ -66,5 +66,14 @@ No `Server` header and no header naming or describing the product.
 - Accounts: the server stores Argon2id of the auth key, never the password; wrong password, unknown
   email and disabled account answer the same `401 INVALID_CREDENTIALS`, and an unknown email costs
   the same Argon2id time. Prelogin answers an unknown email with a stable fake salt.
-- OIDC: issuer discovery over HTTPS only, `state`, `nonce`, PKCE, exact redirect URI, ID-token
-  signature, issuer, audience and expiry checked.
+- OIDC: issuer discovery over HTTPS only (`http` only with `ZARA_DEV_OIDC_HTTP=enabled`, set by the
+  infra/local Compose files for the dev-only simulator), `state`, `nonce`, PKCE (S256), exact
+  redirect URI (`PUBLIC_URL` + `/api/v1/auth/oidc/callback`, never from a request header), ID-token
+  signature (provider's JWKS), issuer, audience and expiry checked. `state`, `nonce` and the browser
+  binding are stored as keyed hashes in `oidc_states` (single use, 10 minutes, consumed by one
+  `DELETE … RETURNING`, any instance); the PKCE verifier and providers' client secrets are sealed
+  with AES-256-GCM under keys derived from `APP_SECRET` and never returned. The binding cookie
+  `zara_sso` (`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/api/v1/auth/oidc`, 10 minutes) makes a
+  callback from another browser fail (login forgery). After the callback the browser goes to `/` or
+  `/signin?sso=…` — never to a URL from the request. The identity is `(provider, subject)`; the
+  email never links accounts. An SSO account's encryption passphrase never leaves the browser.

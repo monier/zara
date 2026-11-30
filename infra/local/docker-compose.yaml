@@ -55,6 +55,10 @@ services:
       WEB_DIR: /app/web
       # File chunk ciphertext: a volume every instance of the API mounts (plan section 3.4).
       BLOB_DIR: /data/blobs
+      # The instance's own origin: single sign-on's exact redirect URI is built from it.
+      PUBLIC_URL: http://localhost:${API_HOST_PORT}
+      # Local stacks only: accept the http issuer of the OIDC simulator. Never set in the image.
+      ZARA_DEV_OIDC_HTTP: enabled
     volumes:
       - blobs:/data/blobs
     ports:
@@ -69,6 +73,27 @@ services:
         condition: service_healthy
       blobs-init:
         condition: service_healthy
+
+  # OIDC SIMULATOR — development and e2e only, never deployed (apps/oidc-simulator). Stands in for
+  # an OpenID Connect provider: add it in Settings → Single sign-on with issuer
+  # http://oidc-simulator:8080, client id zara-dev and the client secret below. The API reaches it on
+  # the Compose network; the browser opens its sign-in page on the host port.
+  oidc-simulator:
+    build:
+      context: ../../apps/oidc-simulator
+    environment:
+      PORT: "8080"
+      SIMULATOR_ISSUER: http://oidc-simulator:8080
+      SIMULATOR_BROWSER_URL: http://localhost:${OIDC_SIMULATOR_HOST_PORT}
+      # Simulator test clients (placeholders, not secrets): id:secret, or a public id (PKCE only).
+      SIMULATOR_CLIENTS: zara-dev:dev-simulator-client-secret,zara-public
+    ports:
+      - "${OIDC_SIMULATOR_HOST_PORT}:8080"
+    healthcheck:
+      test: ["CMD", "/app/oidc-simulator", "healthcheck"]
+      interval: 3s
+      timeout: 4s
+      retries: 20
 
   # Database UI with auto-login (ai-assist tool snapshot `adminer`) — a dev tool, excluded from the
   # e2e instance by its profile. `make start` enables the `tools` profile.

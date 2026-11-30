@@ -50,19 +50,28 @@ func routerWithShares(out services.HealthOutputs, accounts *fakeAccounts, sessio
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	v := validation.New()
 	return NewRouter(RouterDeps{
-		Logger:        logger,
-		Health:        NewHealthController(fixedHealth(out), "1.2.3"),
-		Auth:          NewAuthMiddleware(sessions, logger),
-		Config:        NewConfigController(fakeInstance{}, logger),
-		Account:       NewAuthController(accounts, v, httpx.NewClientAddressResolver("", nil), logger),
-		AdminUsers:    NewAdminUsersController(users, v, logger),
-		AdminSettings: NewAdminSettingsController(settings, v, logger),
-		AdminJobs:     NewAdminJobsController(&fakeJobs{}, v, logger),
-		Vaults:        NewVaultsController(vaults, settings, services.NewEventHub(nil, "test", logger), v, logger).WithFiles(&fakeFiles{vaults: vaults}),
-		Share:         NewShareController(shares, services.NewEventHub(nil, "test", logger), testHasher, httpx.NewClientAddressResolver("", nil), v, logger).WithFiles(&fakeFiles{vaults: vaults}),
-		WebApp:        webApp,
+		Logger:             logger,
+		Health:             NewHealthController(fixedHealth(out), "1.2.3"),
+		Auth:               NewAuthMiddleware(sessions, logger),
+		Config:             NewConfigController(fakeInstance{}, logger),
+		Account:            NewAuthController(accounts, v, httpx.NewClientAddressResolver("", nil), logger),
+		AdminUsers:         NewAdminUsersController(users, v, logger),
+		AdminSettings:      NewAdminSettingsController(settings, v, logger),
+		AdminJobs:          NewAdminJobsController(&fakeJobs{}, v, logger),
+		Vaults:             NewVaultsController(vaults, settings, services.NewEventHub(nil, "test", logger), v, logger).WithFiles(&fakeFiles{vaults: vaults}),
+		Share:              NewShareController(shares, services.NewEventHub(nil, "test", logger), testHasher, httpx.NewClientAddressResolver("", nil), v, logger).WithFiles(&fakeFiles{vaults: vaults}),
+		SSO:                NewSSOController(currentSSO, httpx.NewClientAddressResolver("", nil), logger),
+		AdminOIDCProviders: NewAdminOIDCProvidersController(currentProviders, "https://zara.example/api/v1/auth/oidc/callback", v, logger),
+		WebApp:             webApp,
 	})
 }
+
+// currentSSO and currentProviders are the single sign-on fakes every test router uses; SSO tests
+// replace them and restore them.
+var (
+	currentSSO       = &fakeSSO{}
+	currentProviders = &fakeProviders{}
+)
 
 var healthy = services.HealthOutputs{Healthy: true, Ready: true, Dependencies: []services.DependencyStatus{{Name: "postgres", Available: true}}}
 

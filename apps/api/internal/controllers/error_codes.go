@@ -84,3 +84,11 @@ const (
 	// CodeFileNotReady: a chunk download of a file still uploading.
 	CodeFileNotReady = "FILE_NOT_READY"
 )
+
+// Single sign-on error codes (plan sections 5 and 6.1).
+const (
+	// CodeProviderInUse: removing a provider, or changing its issuer, while accounts sign in with it.
+	CodeProviderInUse = "PROVIDER_IN_USE"
+	// CodeKeysAlreadySet: a first encryption passphrase for an account that already has one.
+	CodeKeysAlreadySet = "KEYS_ALREADY_SET"
+)

@@ -19,11 +19,22 @@ The root `AGENTS.md` applies in full. This file adds only what is specific to th
   without regenerating `vectors.ts` with `scripts/generate-crypto-vectors.mjs` (vaults already
   stored would no longer open).
 - Auth: `hooks/useAuth.tsx` is the one auth context (`{state, register, signIn, signOut,
-changePassword}`); it revalidates the account with `GET /auth/me` on start, so permissions are
+changePassword, setPassphrase, unlock}`); it revalidates the account with `GET /auth/me` on start, so permissions are
   never a stale snapshot. The account key lives only in the key store (`ACCOUNT_KEY_ID`), put at
   sign-in or registration and cleared at sign-out or when a session call answers `401`
-  (`setSessionEndedHandler`). A valid session without the key here signs out ("sign in again to
-  unlock"). Never store a password, a KEK or an auth key anywhere.
+  (`setSessionEndedHandler`). A valid session without the key here signs a password account out
+  ("sign in again to unlock"); a single sign-on account (`authMethod: "oidc"`) stays signed in with
+  `locked: true` and the guard sends it to `/unlock` (`pages/PassphrasePage.tsx`): it sets its
+  encryption passphrase once (`setPassphrase` — `newAccountKeys`, `PUT /auth/keys` without
+  `currentAuthKey`) or unwraps the stored account key locally (`unlockWithPassphrase`; a wrong
+  passphrase throws `WrongPassphraseError`, nothing is sent). Never store a password, a passphrase,
+  a KEK or an auth key anywhere.
+- Single sign-on: the sign-in screen shows one "Continue with …" button per `config.ssoProviders`
+  entry; it is a full navigation to `ssoStartPath(id)` (`/api/v1/auth/oidc/{id}/start`), never a
+  fetch. The callback comes back to `/` or to `/signin?sso=failed|limited` (shown once, then removed
+  from the address). Settings → `components/SsoProvidersCard.tsx` (its own form, outside the
+  settings form): providers with their switch, Edit, Remove (confirmation), the add/edit form (the
+  client secret is write-only: empty on edit keeps it) and the redirect URI to copy.
 - Routing is path-based on the History API (`services/navigation.ts`, `hooks/usePath.ts`); the
   guard `allowedPath` in `App.tsx` decides where each auth state may be. Gate UI on
   `hasPermission(account, code)` (`services/permissions.ts`), never on a role name.
@@ -60,7 +71,7 @@ changePassword}`); it revalidates the account with `GET /auth/me` on start, so p
   before reusing FK; any mismatch, or no recorded chunk, deletes that upload and starts afresh with
   a new FK. Never seal chunks under an existing FK from a file that was not verified. Downloads in
   `services/fileDownload.ts` (picker → origin-private temporary file → memory below 256 MiB →
-  `DownloadUnsupported`; every chunk verified, nothing left behind on failure or cancel — private temp files go through
+  `DownloadUnsupported`; every chunk verified, nothing left behind on failure or cancel — the private temp file is created with the first verified chunk, and is removed through
   `removePrivateEntry`, which retries while the browser still holds an aborted file; saved
   blobs are `application/octet-stream`). UI: `components/FilesBlock.tsx` (owner, VaultPage chunk
   only), `components/SharedFiles.tsx` (viewer), `components/FileDownloadButton.tsx` (both). The

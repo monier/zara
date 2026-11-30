@@ -5,11 +5,21 @@ import { TextField } from "../components/TextField";
 import { useAuth } from "../hooks/useAuth";
 import { useInstanceConfig } from "../hooks/useInstanceConfig";
 import { MIN_PASSWORD_LENGTH } from "../services/account";
+import { ssoStartPath } from "../services/api/auth";
 import { ApiError } from "../services/api/client";
 import { navigate } from "../services/navigation";
 import { errorMessage, strings } from "../strings";
 
 type Mode = "signIn" | "register";
+
+/** The callback's outcome marker (`/signin?sso=failed|limited`), read once and removed from the address. */
+function takeSsoNotice(): string {
+  const params = new URLSearchParams(window.location.search);
+  const sso = params.get("sso");
+  if (!sso) return "";
+  window.history.replaceState(window.history.state, "", window.location.pathname);
+  return sso === "limited" ? strings.auth.ssoLimited : strings.auth.ssoFailed;
+}
 
 interface AuthPageProps {
   mode: Mode;
@@ -24,7 +34,7 @@ export default function AuthPage({ mode, notice }: AuthPageProps) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [repeat, setRepeat] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(takeSsoNotice);
   const [busy, setBusy] = useState(false);
   const panelId = useId();
   const signInTab = useRef<HTMLButtonElement>(null);
@@ -174,6 +184,30 @@ export default function AuthPage({ mode, notice }: AuthPageProps) {
                 : strings.auth.signIn}
           </Button>
         </form>
+        {config && config.ssoProviders.length > 0 && (
+          <>
+            <div
+              aria-hidden="true"
+              className="my-3.5 flex items-center gap-2.5 text-xs text-stone-600 before:h-px before:flex-1 before:bg-stone-200 after:h-px after:flex-1 after:bg-stone-200 dark:text-stone-300 dark:before:bg-stone-700 dark:after:bg-stone-700"
+            >
+              {strings.auth.or}
+            </div>
+            <ul className="grid gap-2">
+              {config.ssoProviders.map((provider) => (
+                <li key={provider.id}>
+                  <Button
+                    type="button"
+                    wide
+                    disabled={busy}
+                    onClick={() => window.location.assign(ssoStartPath(provider.id))}
+                  >
+                    {strings.auth.continueWith(provider.name)}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
       </div>
     </main>
   );

@@ -17,7 +17,9 @@ The runner's `stacks/e2e.md` applies in full; this file adds the repository's sp
   it changed (`DEFAULT_SETTINGS`). That project runs with one worker, so two serial files never
   overlap. Parallel scenarios only touch accounts they create.
 - **Instances.** `api` (main), `api-peer` (same database: "another instance / a restart"),
-  `api-race` (own empty schema `<DB_SCHEMA>_race`), reached as `E2E_PEER_URL` / `E2E_RACE_URL`.
+  `api-race` (own empty schema `<DB_SCHEMA>_race`), `api-empty` (own empty schema
+  `<DB_SCHEMA>_sso`), reached as `E2E_PEER_URL` / `E2E_RACE_URL` / `E2E_EMPTY_URL`; plus
+  `oidc-simulator`.
 - **Client addresses.** Every test gets its own random `X-Forwarded-For` (`clientAddress` fixture,
   trusted only on the e2e network), so per-address limits never couple tests. `newApi()` makes
   another logged API client (other address or instance).
@@ -60,6 +62,19 @@ The runner's `stacks/e2e.md` applies in full; this file adds the repository's sp
   schedule) and `insertStrandedRun` (a run left "running" by a dead instance, which the leader's
   rescuer hands to a live one within about 30 s). `pages/JobsPage.ts`. The `api-race` instance has
   its own `BLOB_DIR` (`/data/blobs/race`) so its orphan sweep never sees the main schema's chunks.
+- **Single sign-on helper.** `helpers/sso.ts`: the dev-only OIDC simulator is reached at
+  `E2E_SIMULATOR_URL` (`http://oidc-simulator:8080`, also the provider's issuer — the e2e browser
+  opens its page on the e2e network), client `zara-e2e` with `E2E_SIMULATOR_CLIENT_SECRET`, public
+  client `zara-public`. `addSimulatorProvider` (unique `providerName`, so parallel tests click their
+  own button; `disableProvider` at the end — a provider with accounts is never removed),
+  `simulatedIdentity` (unique subject and email), `signInAtSimulator` (its page as a person uses
+  it), and the browserless flow `beginNodeSignOn` (start → the simulator's form, with a token
+  `behaviour`: `wrong-nonce`, `wrong-audience`, `other-issuer`, `expired`, `bad-signature`) +
+  `completeNodeSignOn` (the callback on any instance, with the `zara_sso` binding cookie, optionally
+  altered). `api-empty` (`E2E_EMPTY_URL`, schema `E2E_EMPTY_SCHEMA`, own `BLOB_DIR`) is an empty
+  instance for "the first SSO sign-in becomes SuperAdmin": its provider row is written to the
+  database (no administrator exists to add it). `pages/PassphrasePage.ts`; `AuthPage.ssoButton`;
+  `SettingsPage.sso*`.
 - **Grouping.** Each draft's scenarios sit under Allure epic `Scenarios`, feature = the draft's
   slice (`Foundation`, `Accounts`, `Administration`, `Vaults`, `Sharing`, `Files`, `Retention`,
   `Single sign-on`, `Resilience`), in `tests/<slice>/`. Numbering is continuous across the slice's
@@ -67,7 +82,8 @@ The runner's `stacks/e2e.md` applies in full; this file adds the repository's sp
   `Administration`: 01–08 `@ui`, 09–10 `@api`, 11–13 `instance-wide`; `Vaults`: 01–07 `@ui`,
   08–14 `@api`, 15 `instance-wide`; `Sharing`: 01–13 `@ui`, 14–19 `@api`, 20–21 `instance-wide`;
   `Files`: 01–07 and 14 `@ui`, 08–12 `@api`, 13 `instance-wide`; `Retention`: 01 `@ui`, 02–03
-  `@api`, 04–11 `instance-wide`). The artifact-storage contract sits under
+  `@api`, 04–11 `instance-wide`; `Single sign-on`: 01–03 and 09 `@ui`, 04–08 `@api`). The
+  artifact-storage contract sits under
   `Operations` › `Test artifacts`.
 - **Fixtures.** `fixtures/test.ts`: `snap` (step screenshot into the run folder), `api` / `newApi`
   (request contexts logging every call to `logs/api/`), `clientAddress`, `expectAccessible` (axe,

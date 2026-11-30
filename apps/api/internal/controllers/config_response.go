@@ -6,7 +6,7 @@ type ConfigResponse struct {
 	InstanceSalt string `json:"instanceSalt"`
 	// KdfParams are the Argon2id parameters a new account derives its keys with.
 	KdfParams KdfParamsPayload `json:"kdfParams"`
-	// SSOProviders lists the enabled single sign-on providers (empty until single sign-on exists).
+	// SSOProviders lists the enabled single sign-on providers, one sign-in button each.
 	SSOProviders []SSOProviderPayload `json:"ssoProviders"`
 	// HasAccounts is false on an empty instance: the next registration becomes the administrator.
 	HasAccounts bool `json:"hasAccounts"`

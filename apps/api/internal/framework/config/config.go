@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -44,6 +45,14 @@ type Config struct {
 	// TestClock (ZARA_E2E_TEST_CLOCK=enabled) lets the e2e suite move the share-password clock
 	// forward through the database. e2e Compose only: the image and the dev stack never set it.
 	TestClock bool
+	// PublicURL is the instance's own origin as browsers reach it (PUBLIC_URL, e.g.
+	// https://zara.example): single sign-on's redirect URI is built from it, never from a request
+	// header. Empty: single sign-on is unavailable.
+	PublicURL string
+	// OIDCAllowHTTP (ZARA_DEV_OIDC_HTTP=enabled) accepts identity providers whose issuer is plain
+	// http — the dev-only OIDC simulator. Set only by the infra/local Compose files; production
+	// requires https issuers.
+	OIDCAllowHTTP bool
 }
 
 // ErrInvalidConfig wraps every configuration error.
@@ -113,7 +122,23 @@ func Load(ctx context.Context, lookup LookupFunc) (Config, error) {
 		return Config{}, fmt.Errorf("%w: ZARA_E2E_TEST_CLOCK must be empty or \"enabled\"", ErrInvalidConfig)
 	}
 
+	publicURL, err := parsePublicURL(get("PUBLIC_URL", ""))
+	if err != nil {
+		return Config{}, fmt.Errorf("%w: PUBLIC_URL: %w", ErrInvalidConfig, err)
+	}
+
+	oidcHTTP := false
+	switch get("ZARA_DEV_OIDC_HTTP", "") {
+	case "":
+	case "enabled":
+		oidcHTTP = true
+	default:
+		return Config{}, fmt.Errorf("%w: ZARA_DEV_OIDC_HTTP must be empty or \"enabled\"", ErrInvalidConfig)
+	}
+
 	return Config{
+		PublicURL:          publicURL,
+		OIDCAllowHTTP:      oidcHTTP,
 		TestClock:          testClock,
 		Port:               port,
 		AppSecret:          appSecret,
@@ -125,6 +150,19 @@ func Load(ctx context.Context, lookup LookupFunc) (Config, error) {
 		TrustedProxyHeader: proxyHeader,
 		TrustedProxies:     proxies,
 	}, nil
+}
+
+// parsePublicURL accepts an origin only: http(s), a host, no path, query, fragment or user info.
+func parsePublicURL(value string) (string, error) {
+	if value == "" {
+		return "", nil
+	}
+	u, err := url.Parse(strings.TrimRight(value, "/"))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil ||
+		u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("%q must be an origin such as https://zara.example", value)
+	}
+	return u.Scheme + "://" + u.Host, nil
 }
 
 // parsePrefixes reads a comma-separated list of CIDR networks; a bare address is a single host.

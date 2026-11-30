@@ -14,6 +14,8 @@ The runner's `stacks/go.md` applies in full; this file adds the repository's spe
 | Tests | `testing` + `testify`, `go test -race`; real-database tests with `testcontainers-go` v0.44 (`internal/framework/database/dbtest`, Podman wiring in `apps/api/Makefile` → `test`) |
 | Validation | `go-playground/validator` v10 struct tags on each `…Request`; shared rules in `internal/framework/validation` |
 | Server crypto | `golang.org/x/crypto/argon2` (auth-key hash), `crypto/hmac` (keyed hashes) — `internal/framework/security` |
+| Single sign-on | `github.com/coreos/go-oidc/v3` v3.21 (discovery, ID-token verification over JWKS) and `golang.org/x/oauth2` v0.38 (code exchange with PKCE); the client is created per flow, nothing cached |
+| OIDC simulator | `apps/oidc-simulator`: Go 1.26, standard library only, module `zara/oidc-simulator`; dev and e2e only |
 | Image | Multi-stage build, final stage `gcr.io/distroless/static-debian12:nonroot`; health check = `zara-api healthcheck` |
 
 Version: `apps/api/VERSION`, stamped with `-ldflags "-X main.version=…"` and returned by

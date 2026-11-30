@@ -166,6 +166,20 @@ describe("downloadFile", () => {
     }
   });
 
+  it("creates no temporary file at all when the first chunk is refused", async () => {
+    const s = await sample(3000);
+    const { env, directory } = environment(["private"]);
+    const opened: string[] = [];
+    const getFileHandle = directory.getFileHandle.bind(directory);
+    directory.getFileHandle = async (name: string) => {
+      opened.push(name);
+      return getFileHandle(name);
+    };
+    const swapped = [s.chunks[1], s.chunks[0], s.chunks[2]];
+    await expect(downloadFile(options(s, env, swapped))).rejects.toBeInstanceOf(DecryptionError);
+    expect(opened.filter((name) => name !== "zara-download-probe")).toEqual([]);
+  });
+
   it("can be cancelled and leaves no temporary file", async () => {
     const s = await sample(3000);
     const { env, saved, directory } = environment(["private"]);

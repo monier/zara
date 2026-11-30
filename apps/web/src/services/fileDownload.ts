@@ -199,21 +199,35 @@ async function viaPrivateFile(options: DownloadOptions, root: DirectoryHandle): 
     }
   }
   const name = `${TEMP_PREFIX}${crypto.randomUUID()}`;
-  const handle = await root.getFileHandle(name, { create: true });
-  let writable: Writable | null = null;
+  // The temporary file is created with the first verified chunk: a download refused at its first
+  // chunk (altered, swapped, missing) never creates one, so nothing can be left behind.
+  const temp: { handle: FileHandle | null; writable: Writable | null } = {
+    handle: null,
+    writable: null,
+  };
+  const open = async (): Promise<{ handle: FileHandle; writable: Writable }> => {
+    const handle = temp.handle ?? (await root.getFileHandle(name, { create: true }));
+    temp.handle = handle;
+    const writable = temp.writable ?? (await handle.createWritable());
+    temp.writable = writable;
+    return { handle, writable };
+  };
   try {
-    writable = await handle.createWritable();
-    const w = writable;
-    await pump(options, (plain) => w.write(plain as Uint8Array<ArrayBuffer>));
-    await w.close();
-    writable = null;
+    await pump(options, async (plain) =>
+      (await open()).writable.write(plain as Uint8Array<ArrayBuffer>),
+    );
+    const { handle, writable } = await open();
+    await writable.close();
+    temp.writable = null;
     const env = options.env ?? browserEnvironment();
     env.save(await handle.getFile(), options.manifest.name);
     // The browser reads the file for its download; it is removed shortly after.
     setTimeout(() => void root.removeEntry(name).catch(() => undefined), TEMP_KEEP_MS);
   } catch (error) {
-    await writable?.abort().catch(() => undefined);
-    await removePrivateEntry(root, name);
+    if (temp.handle) {
+      await temp.writable?.abort().catch(() => undefined);
+      await removePrivateEntry(root, name);
+    }
     throw asCancel(error, options.signal);
   }
 }

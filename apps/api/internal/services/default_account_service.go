@@ -8,7 +8,6 @@ import (
 	"log/slog"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -85,15 +84,28 @@ func (s *DefaultAccountService) Register(ctx context.Context, in RegisterInputs)
 		return SignInOutputs{}, err
 	}
 
-	user, err := s.insertUser(ctx, db.InsertPasswordUserParams{
-		ID:                id,
-		Email:             in.Email,
-		AuthHash:          pgtype.Text{String: authHash, Valid: true},
-		KdfSalt:           in.KdfSalt,
-		KdfParams:         params,
-		WrappedAccountKey: in.WrappedAccountKey,
-		Actor:             uuidString(id),
-	}, autoApprove)
+	user, err := s.insertUser(ctx, autoApprove, func(q *db.Queries, r registrationDecision) (db.User, error) {
+		created, err := q.InsertPasswordUser(ctx, db.InsertPasswordUserParams{
+			ID:                id,
+			Email:             in.Email,
+			RoleCode:          r.RoleCode,
+			Status:            r.Status,
+			AuthHash:          pgtype.Text{String: authHash, Valid: true},
+			KdfSalt:           in.KdfSalt,
+			KdfParams:         params,
+			WrappedAccountKey: in.WrappedAccountKey,
+			ValidatedBy:       r.ValidatedBy,
+			ValidatedAt:       r.ValidatedAt,
+			Actor:             uuidString(id),
+		})
+		if isUniqueViolation(err) {
+			return db.User{}, ErrEmailTaken
+		}
+		if err != nil {
+			return db.User{}, fmt.Errorf("insert user: %w", err)
+		}
+		return created, nil
+	})
 	if err != nil {
 		return SignInOutputs{}, err
 	}
@@ -102,9 +114,19 @@ func (s *DefaultAccountService) Register(ctx context.Context, in RegisterInputs)
 	return s.startSession(ctx, user)
 }
 
+// registrationDecision is the role and status a new account gets, and who approved it.
+type registrationDecision struct {
+	RoleCode    string
+	Status      string
+	ValidatedBy pgtype.Text
+	ValidatedAt pgtype.Timestamptz
+}
+
 // insertUser decides the role and status and inserts the account in one transaction under an
-// advisory lock, so two simultaneous first registrations cannot both become SuperAdmin.
-func (s *DefaultAccountService) insertUser(ctx context.Context, params db.InsertPasswordUserParams, autoApprove bool) (db.User, error) {
+// advisory lock, so two simultaneous first registrations — by password or by single sign-on —
+// cannot both become SuperAdmin (plan section 6.1).
+func (s *DefaultAccountService) insertUser(ctx context.Context, autoApprove bool,
+	insert func(q *db.Queries, r registrationDecision) (db.User, error)) (db.User, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return db.User{}, fmt.Errorf("register: %w", err)
@@ -119,32 +141,88 @@ func (s *DefaultAccountService) insertUser(ctx context.Context, params db.Insert
 	if err != nil {
 		return db.User{}, fmt.Errorf("register: %w", err)
 	}
+	var r registrationDecision
 	switch {
 	case !exists:
-		params.RoleCode, params.Status = RoleSuperAdmin, StatusActive
+		r.RoleCode, r.Status = RoleSuperAdmin, StatusActive
 	case autoApprove:
-		params.RoleCode, params.Status = RoleStandard, StatusActive
+		r.RoleCode, r.Status = RoleStandard, StatusActive
 	default:
-		params.RoleCode, params.Status = RoleStandard, StatusPending
+		r.RoleCode, r.Status = RoleStandard, StatusPending
 	}
-	if params.Status == StatusActive {
+	if r.Status == StatusActive {
 		// Approved by the instance itself: the first-account rule or automatic approval.
-		params.ValidatedBy = pgtype.Text{String: "system", Valid: true}
-		params.ValidatedAt = pgtype.Timestamptz{Time: timeNow(), Valid: true}
+		r.ValidatedBy = pgtype.Text{String: "system", Valid: true}
+		r.ValidatedAt = pgtype.Timestamptz{Time: timeNow(), Valid: true}
 	}
 
-	user, err := q.InsertPasswordUser(ctx, params)
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == uniqueViolation {
-		return db.User{}, ErrEmailTaken
-	}
+	user, err := insert(q, r)
 	if err != nil {
-		return db.User{}, fmt.Errorf("insert user: %w", err)
+		return db.User{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return db.User{}, fmt.Errorf("register commit: %w", err)
 	}
 	return user, nil
+}
+
+// SignInWithIdentity implements AccountService: the account is found by (provider, subject) only —
+// the email is informational and never links to an existing account. An unknown identity is
+// registered under the password registration's rules.
+func (s *DefaultAccountService) SignInWithIdentity(ctx context.Context, in IdentityInputs) (SignInOutputs, error) {
+	q := db.New(s.pool)
+	lookup := db.GetOidcUserParams{ProviderID: in.ProviderID, Subject: pgtype.Text{String: in.Subject, Valid: true}}
+	user, err := q.GetOidcUser(ctx, lookup)
+	switch {
+	case err == nil:
+		if user.Status == StatusDisabled {
+			return SignInOutputs{}, ErrInvalidCredentials
+		}
+		// Account retention counts inactivity from the last sign-in, SSO included.
+		if err := q.RecordSignIn(ctx, user.ID); err != nil {
+			return SignInOutputs{}, fmt.Errorf("sso sign in: %w", err)
+		}
+		return s.startSession(ctx, user)
+	case !errors.Is(err, pgx.ErrNoRows):
+		return SignInOutputs{}, fmt.Errorf("sso sign in: %w", err)
+	}
+
+	allowed, err := s.limiter.Take(ctx, RegisterRule, s.clientKey(in.ClientAddress))
+	if err != nil {
+		return SignInOutputs{}, err
+	}
+	if !allowed {
+		return SignInOutputs{}, ErrRateLimited
+	}
+	autoApprove, err := s.policy.AutoApprove(ctx)
+	if err != nil {
+		return SignInOutputs{}, fmt.Errorf("registration policy: %w", err)
+	}
+	id, err := newUUID()
+	if err != nil {
+		return SignInOutputs{}, err
+	}
+	user, err = s.insertUser(ctx, autoApprove, func(tq *db.Queries, r registrationDecision) (db.User, error) {
+		created, err := tq.InsertOidcUser(ctx, db.InsertOidcUserParams{
+			ID: id, Email: in.Email, RoleCode: r.RoleCode, Status: r.Status,
+			ProviderID: in.ProviderID, Subject: lookup.Subject,
+			ValidatedBy: r.ValidatedBy, ValidatedAt: r.ValidatedAt, Actor: uuidString(id),
+		})
+		if err != nil {
+			return db.User{}, fmt.Errorf("insert sso user: %w", err)
+		}
+		return created, nil
+	})
+	if isUniqueViolation(err) {
+		// The same identity's first sign-in completed at the same moment on another request.
+		return s.SignInWithIdentity(ctx, in)
+	}
+	if err != nil {
+		return SignInOutputs{}, err
+	}
+	s.logger.InfoContext(ctx, "account registered", slog.String("userId", uuidString(user.ID)),
+		slog.String("method", AuthMethodOIDC), slog.String("role", user.RoleCode), slog.String("status", user.Status))
+	return s.startSession(ctx, user)
 }
 
 // SignIn implements AccountService.
@@ -228,7 +306,13 @@ func (s *DefaultAccountService) ChangeKeys(ctx context.Context, in ChangeKeysInp
 	if err != nil {
 		return AccountOutputs{}, fmt.Errorf("change keys: %w", err)
 	}
-	if user.AuthHash.Valid {
+	// An SSO account's first passphrase: no key material yet, so nothing to prove (the session
+	// comes from the identity provider); every later change proves the current passphrase.
+	firstKeys := !user.AuthHash.Valid
+	if firstKeys && (user.AuthMethod != AuthMethodOIDC || len(user.WrappedAccountKey) > 0) {
+		return AccountOutputs{}, ErrKeysAlreadySet
+	}
+	if !firstKeys {
 		ok, verr := security.VerifyAuthKey(user.AuthHash.String, in.CurrentAuthKey)
 		if verr != nil {
 			return AccountOutputs{}, fmt.Errorf("change keys: %w", verr)
@@ -256,7 +340,22 @@ func (s *DefaultAccountService) ChangeKeys(ctx context.Context, in ChangeKeysInp
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	tq := db.New(tx)
-	if err := tq.UpdateUserKeys(ctx, db.UpdateUserKeysParams{
+	if firstKeys {
+		n, err := tq.SetFirstUserKeys(ctx, db.SetFirstUserKeysParams{
+			ID:                in.UserID,
+			AuthHash:          pgtype.Text{String: authHash, Valid: true},
+			KdfSalt:           in.KdfSalt,
+			KdfParams:         params,
+			WrappedAccountKey: in.WrappedAccountKey,
+			Actor:             uuidString(in.UserID),
+		})
+		if err != nil {
+			return AccountOutputs{}, fmt.Errorf("set keys: %w", err)
+		}
+		if n == 0 {
+			return AccountOutputs{}, ErrKeysAlreadySet
+		}
+	} else if err := tq.UpdateUserKeys(ctx, db.UpdateUserKeysParams{
 		ID:                in.UserID,
 		AuthHash:          pgtype.Text{String: authHash, Valid: true},
 		KdfSalt:           in.KdfSalt,

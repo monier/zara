@@ -145,18 +145,35 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, migrator 
 	}
 	shares := services.NewShareService(pool, services.NewPostgresRateLimiter(pool), hasher, shareClock, logger)
 
+	// Single sign-on (plan sections 5 and 6.1): providers' client secrets and the handshakes' PKCE
+	// verifiers are sealed under keys derived from APP_SECRET; PUBLIC_URL fixes the redirect URI.
+	box := security.NewSecretBox(cfg.AppSecret)
+	providers := services.NewOIDCProviderService(pool, box, cfg.OIDCAllowHTTP, logger)
+	sso := services.NewSSOService(pool, providers, accounts, services.NewPostgresRateLimiter(pool), hasher, box, cfg.PublicURL, cfg.OIDCAllowHTTP, logger)
+	instance := services.NewInstanceService(pool, policy)
+	if cfg.PublicURL != "" {
+		instance.WithSSO(providers)
+	} else {
+		logger.Info("PUBLIC_URL is not set: single sign-on is unavailable")
+	}
+	if cfg.OIDCAllowHTTP {
+		logger.Warn("ZARA_DEV_OIDC_HTTP is enabled: http identity providers are accepted (development and e2e only)")
+	}
+
 	router := controllers.NewRouter(controllers.RouterDeps{
-		Logger:        logger,
-		Health:        controllers.NewHealthController(health, version),
-		Auth:          controllers.NewAuthMiddleware(sessions, logger),
-		Config:        controllers.NewConfigController(services.NewInstanceService(pool, policy), logger),
-		Account:       controllers.NewAuthController(accounts, validator, addresses, logger),
-		AdminUsers:    controllers.NewAdminUsersController(services.NewUserAdminService(pool, logger).WithBlobs(blobStore), validator, logger),
-		AdminSettings: controllers.NewAdminSettingsController(settings, validator, logger),
-		AdminJobs:     controllers.NewAdminJobsController(jobService, validator, logger),
-		Vaults:        controllers.NewVaultsController(services.NewVaultService(pool, settings, logger).WithBlobs(blobStore), settings, hub, validator, logger).WithFiles(files),
-		Share:         controllers.NewShareController(shares, hub, hasher, addresses, validator, logger).WithFiles(files),
-		WebApp:        httpx.WebApp(cfg.WebDir),
+		Logger:             logger,
+		Health:             controllers.NewHealthController(health, version),
+		Auth:               controllers.NewAuthMiddleware(sessions, logger),
+		Config:             controllers.NewConfigController(instance, logger),
+		SSO:                controllers.NewSSOController(sso, addresses, logger),
+		AdminOIDCProviders: controllers.NewAdminOIDCProvidersController(providers, sso.RedirectURI(), validator, logger),
+		Account:            controllers.NewAuthController(accounts, validator, addresses, logger),
+		AdminUsers:         controllers.NewAdminUsersController(services.NewUserAdminService(pool, logger).WithBlobs(blobStore), validator, logger),
+		AdminSettings:      controllers.NewAdminSettingsController(settings, validator, logger),
+		AdminJobs:          controllers.NewAdminJobsController(jobService, validator, logger),
+		Vaults:             controllers.NewVaultsController(services.NewVaultService(pool, settings, logger).WithBlobs(blobStore), settings, hub, validator, logger).WithFiles(files),
+		Share:              controllers.NewShareController(shares, hub, hasher, addresses, validator, logger).WithFiles(files),
+		WebApp:             httpx.WebApp(cfg.WebDir),
 	})
 
 	server := &http.Server{

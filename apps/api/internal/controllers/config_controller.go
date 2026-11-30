@@ -31,8 +31,16 @@ func (c *ConfigController) Get(w http.ResponseWriter, r *http.Request) {
 	httpx.Success(w, http.StatusOK, ConfigResponse{
 		InstanceSalt: out.InstanceSalt,
 		KdfParams:    toKdfParamsPayload(out.KdfParams),
-		SSOProviders: []SSOProviderPayload{},
+		SSOProviders: toSSOProviderPayloads(out.SSOProviders),
 		HasAccounts:  out.HasAccounts,
 		AutoApprove:  out.AutoApprove,
 	})
+}
+
+func toSSOProviderPayloads(in []services.OIDCProviderSummary) []SSOProviderPayload {
+	out := make([]SSOProviderPayload, 0, len(in))
+	for _, p := range in {
+		out = append(out, SSOProviderPayload{ID: p.ID, Name: p.Name})
+	}
+	return out
 }

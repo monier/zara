@@ -94,6 +94,55 @@ export async function changePassword(
   return result.account;
 }
 
+/** True for a single sign-on account (its key is unlocked with a separate passphrase). */
+export const isSsoAccount = (account: api.Account) => account.authMethod === "oidc";
+
+/** True when the account has no key material yet (a single sign-on account before its passphrase). */
+export const needsPassphrase = (account: api.Account) => account.wrappedAccountKey === "";
+
+/**
+ * A single sign-on account's first encryption passphrase (assumption A-5): the browser creates the
+ * account key and sends it wrapped under the passphrase's key, with the derived auth key — exactly
+ * a password registration's material. The passphrase never leaves this browser.
+ */
+export async function setPassphrase(passphrase: string): Promise<api.Account> {
+  const { keys, accountKey } = await newAccountKeys(passphrase);
+  const { account } = await api.setKeys(undefined, keys);
+  await keyStore.put(ACCOUNT_KEY_ID, accountKey);
+  return account;
+}
+
+/** The account key could not be opened with this passphrase (detected here; nothing was sent). */
+export class WrongPassphraseError extends Error {
+  constructor() {
+    super("wrong passphrase");
+    this.name = "WrongPassphraseError";
+  }
+}
+
+/**
+ * Unlocks a single sign-on account on this browser: derives the key from the passphrase and opens
+ * the wrapped account key locally. A wrong passphrase fails to unwrap — no request is made.
+ */
+export async function unlockWithPassphrase(
+  account: api.Account,
+  passphrase: string,
+): Promise<void> {
+  assertKdfParams(account.kdfParams);
+  const { kek } = await deriveAccountKeys(
+    passphrase,
+    fromBase64Url(account.kdfSalt),
+    account.kdfParams,
+  );
+  let accountKey: CryptoKey;
+  try {
+    accountKey = await openAccountKey(kek, fromBase64Url(account.wrappedAccountKey));
+  } catch {
+    throw new WrongPassphraseError();
+  }
+  await keyStore.put(ACCOUNT_KEY_ID, accountKey);
+}
+
 /** Ends the session and removes every key this browser holds. */
 export async function signOut(): Promise<void> {
   try {
@@ -104,7 +153,9 @@ export async function signOut(): Promise<void> {
 }
 
 export type RestoredSession =
-  { kind: "signedOut" } | { kind: "signedIn"; account: api.Account } | { kind: "locked" };
+  | { kind: "signedOut" }
+  | { kind: "signedIn"; account: api.Account; locked: boolean }
+  | { kind: "locked" };
 
 /**
  * Restores the session after a reload or a browser restart: the server confirms it (fresh
@@ -122,12 +173,17 @@ export async function restoreSession(): Promise<RestoredSession> {
     throw error;
   }
   const key = await keyStore.get(ACCOUNT_KEY_ID);
+  if (!key && isSsoAccount(account)) {
+    // Single sign-on on a new browser (or before the first passphrase): the session stays, the
+    // passphrase screen unlocks it.
+    return { kind: "signedIn", account, locked: true };
+  }
   if (!key) {
     // A valid session but no key here (storage cleared): sign in again to unlock.
     await signOut();
     return { kind: "locked" };
   }
-  return { kind: "signedIn", account };
+  return { kind: "signedIn", account, locked: false };
 }
 
 /** Forgets every key after the server reported the session ended. */

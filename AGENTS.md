@@ -23,9 +23,9 @@ runner's standards apply except where this file records a deviation.
 
 ```
 apps/
-  api/             Go backend — HTTP API under /api/v1 (SSE and jobs to come); serves the built web app
+  api/             Go backend — HTTP API under /api/v1, SSE, retention jobs; serves the built web app
   web/             React SPA — owner app (/), viewer app (/v), administration, all cryptography
-  oidc-simulator/  (planned) dev-only OpenID Connect provider for local sign-on and e2e, never deployed
+  oidc-simulator/  dev-only OpenID Connect provider for local sign-on and e2e, never deployed
 e2e/               containerised Playwright suite
 tools/             adminer/, allure/ — ai-assist tool snapshots (dev stack only)
 infra/local/       docker-compose.yaml (dev), docker-compose.e2e.yaml (ephemeral e2e), generate-secrets.sh
@@ -63,7 +63,7 @@ docs/              architecture.md, database.md
    | Port | Service | Status |
    |---|---|---|
    | `5600` | `api` — the API and the web app it serves (`API_HOST_PORT`) | in use |
-   | `5601` | `oidc-simulator` | reserved (single sign-on work) |
+   | `5601` | `oidc-simulator` — dev only (`OIDC_SIMULATOR_HOST_PORT`) | in use |
    | `3600` | Vite dev server of `apps/web` (host-run, proxies `/api` to 5600) | in use |
    | `2600` | Adminer (`ADMINER_HOST_PORT`, `tools` profile) | in use |
    | `2601` | Allure dashboard (`ALLURE_HOST_PORT`, `tools` profile) | in use |
@@ -130,7 +130,7 @@ A change is done when:
 | `.agents/context/stacks/react.md` | React specifics of `apps/web` (Tailwind, no tokoui, no i18next, strings) |
 | `.agents/context/stacks/e2e.md` | e2e specifics: slices, numbering, the Scenarios behaviour, the offline stack |
 
-Per-app rules: `apps/api/AGENTS.md`, `apps/web/AGENTS.md`.
+Per-app rules: `apps/api/AGENTS.md`, `apps/web/AGENTS.md`, `apps/oidc-simulator/AGENTS.md`.
 
 ---
 
