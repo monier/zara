@@ -62,8 +62,10 @@ describe("text items", () => {
     await expect(decryptText(key, flipBit(sealed, 14), ctx)).rejects.toThrow(DecryptionError);
   });
 
-  it("uses the canonical vault ID in the AAD, so a hyphenated form is the same item", () => {
-    expect(itemAad({ ...ctx, vaultId: "Ab3x-9KqT" })).toEqual(itemAad(ctx));
+  it("uses the exact vault ID in the AAD: other hyphens are another vault", () => {
+    expect(itemAad({ ...ctx, vaultId: "Ab3x-9KqT" })).not.toEqual(
+      itemAad({ ...ctx, vaultId: "Ab3x9KqT" }),
+    );
   });
 });
 
@@ -129,8 +131,8 @@ describe("vault strings", () => {
     expect(await decryptVaultName(key, await encryptVaultName(key, "Holiday plans"))).toBe(
       "Holiday plans",
     );
-    expect(await decryptVaultIdCopy(key, await encryptVaultIdCopy(key, "Ab3x-9KqT"))).toBe(
-      "Ab3x9KqT",
+    expect(await decryptVaultIdCopy(key, await encryptVaultIdCopy(key, "Ab-3x9K-qT"))).toBe(
+      "Ab-3x9K-qT",
     );
     expect(await decryptPasswordCopy(key, await encryptPasswordCopy(key, "7QK2ZD"))).toBe("7QK2ZD");
   });

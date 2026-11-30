@@ -15,12 +15,7 @@ import {
   type HelloAnswer,
 } from "../services/api/share";
 import type { VaultItem } from "../services/api/vaults";
-import {
-  formatVaultId,
-  normalizeSharePassword,
-  parseVaultId,
-  vaultIdFromFragment,
-} from "../services/crypto";
+import { normalizeSharePassword, parseVaultId, vaultIdFromFragment } from "../services/crypto";
 import {
   forgetVaultKey,
   openSharedName,
@@ -97,7 +92,7 @@ const field =
 /**
  * The viewer app at `/v` (mockup tabs "Viewer" and "Unavailable"): its own lazy chunk, no account,
  * read-only. The vault ID comes from the URL fragment — never sent — or is typed when the address
- * has none (hyphens anywhere). The gate shows attempts left, the 30-second wait and the 24-hour
+ * has none (exactly as shared: case and hyphens count). The gate shows attempts left, the 30-second wait and the 24-hour
  * lock from the server's values; the open view follows the vault live; a rotation returns here.
  */
 /** Where the page starts, from the address: no fragment → type the ID; a malformed one → unavailable. */
@@ -112,7 +107,7 @@ export default function ViewerPage() {
   const [start] = useState(startFromAddress);
   const [phase, setPhase] = useState<Phase>(start.phase);
   const [typing, setTyping] = useState(start.phase === "typing");
-  const [vaultLabel, setVaultLabel] = useState(start.vaultId ? formatVaultId(start.vaultId) : "");
+  const [vaultLabel, setVaultLabel] = useState(start.vaultId ?? "");
   const [busy, setBusy] = useState(false);
   const [typedId, setTypedId] = useState("");
   const [password, setPassword] = useState("");
@@ -218,8 +213,8 @@ export default function ViewerPage() {
       setGate(gateFrom(answer));
       if (fromTyping) {
         // The address now carries the ID (in the fragment, which is never sent): a reload reopens.
-        window.history.replaceState(null, "", `/v#${formatVaultId(vaultId)}`);
-        setVaultLabel(formatVaultId(vaultId));
+        window.history.replaceState(null, "", `/v#${vaultId}`);
+        setVaultLabel(vaultId);
         setTyping(false);
       }
       const stored = await storedVaultKey(resolved);
@@ -507,7 +502,7 @@ export default function ViewerPage() {
                   maxLength={12}
                   autoComplete="off"
                   spellCheck={false}
-                  placeholder="xxxx-xxxx"
+                  placeholder="Ab-3x9K-qT"
                   disabled={busy}
                   onChange={(event) => setTypedId(event.target.value.replace(/[^A-Za-z0-9-]/g, ""))}
                   className={field}

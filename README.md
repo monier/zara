@@ -47,11 +47,12 @@ For frontend work with hot reload, keep the stack running and run `npm run dev` 
 ## What it does
 
 - **Vaults.** "New vault" creates, in one click and entirely in the browser, a vault with an
-  8-character ID (`A–Z a–z 0–9`, shown `xxxx-xxxx`) and a 6-character password (`A–Z 0–9`). A vault
+  ID of 8 letters and digits (`A–Z a–z 0–9`) with 1 to 3 hyphens at random positions, and a 6-character password (`A–Z 0–9`). A vault
   holds any number of rich-text blocks (saved 400 ms after the last keystroke) and files (up to
   2 GiB each, encrypted in 4 MiB chunks, three uploading at once, resumable after a reload, a browser
   restart or a server restart).
-- **Sharing.** The link is `https://<host>/v#xxxx-xxxx`; a viewer opens it (or types the ID at `/v`),
+- **Sharing.** The link is `https://<host>/v#<ID>`, e.g. `/v#Ab-3x9K-qT`. A viewer opens it (or types the
+  ID at `/v`, exactly as shown: capitals and hyphens are part of it),
   enters the password, and sees the vault live: text edits and new files appear without reloading,
   files download with every chunk verified. The viewer can never change anything.
 - **Password rules.** Only failed attempts count: 3 per viewer per rolling 24 h, 30 s after each
@@ -113,9 +114,9 @@ logged only as a keyed hash). A SuperAdmin sees the same and cannot decrypt anyt
 
 **Known limits, stated plainly:**
 
-- **The link's strength is that of an 8-character ID.** Reading a vault from a stolen database means
-  finding the vault ID behind its tag: 62⁸ ≈ 2.2 × 10¹⁴ candidates, each costing one memory-hard
-  Argon2id run (64 MiB) — on the order of a million CPU-years on ordinary hardware, less with
+- **The link's strength is that of its short ID.** Reading a vault from a stolen database means
+  finding the vault ID behind its tag: 62⁸ × 63 hyphen layouts ≈ 1.4 × 10¹⁶ candidates, each costing one memory-hard
+  Argon2id run (64 MiB) — on the order of tens of millions of CPU-years on ordinary hardware, less with
   specialised hardware. Once the ID is found, the 6-character password adds almost nothing. This is
   far weaker than a 256-bit key, and far beyond what a vault that lives at most 7 days justifies
   attacking; it is the price of a link short enough to type. Online guessing is bounded separately:

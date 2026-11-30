@@ -7,7 +7,6 @@ import { useNow } from "../hooks/useNow";
 import type { Account } from "../services/api/auth";
 import { ApiError } from "../services/api/client";
 import { listVaults, type VaultSummary } from "../services/api/vaults";
-import { formatVaultId } from "../services/crypto";
 import { navigate } from "../services/navigation";
 import {
   MissingAccountKeyError,
@@ -161,7 +160,7 @@ export default function VaultsPage({
                       className="font-mono text-sm whitespace-nowrap text-stone-600 dark:text-stone-300"
                       data-testid="vault-id"
                     >
-                      {vaultId ? formatVaultId(vaultId) : ""}
+                      {vaultId}
                     </span>
                     <span className="text-sm whitespace-nowrap text-stone-600 dark:text-stone-300">
                       {strings.vaults.items(vault.itemCount)}

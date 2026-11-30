@@ -21,6 +21,15 @@ export function randomBytes(length: number, fill: RandomFill = cryptoFill): Byte
   return out;
 }
 
+/** An integer drawn uniformly from `0..n-1` (n ≤ 256), by the same rejection sampling. */
+export function randomIndex(n: number, fill: RandomFill = cryptoFill): number {
+  if (n < 1 || n > 256) throw new RangeError("The range must be between 1 and 256");
+  const limit = 256 - (256 % n);
+  for (;;) {
+    for (const b of randomBytes(16, fill)) if (b < limit) return b % n;
+  }
+}
+
 /**
  * `length` symbols drawn uniformly from `alphabet`. A random byte is used only when it is below
  * the largest multiple of the alphabet size that fits in a byte; other bytes are discarded.

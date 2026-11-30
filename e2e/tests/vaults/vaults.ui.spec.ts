@@ -18,7 +18,9 @@ import { VaultPage } from "../../pages/VaultPage";
 // editor and its saves, live updates between two tabs, expiry, deletion, keyboard use, and what
 // the server can see.
 
-const LINK = /^http:\/\/localhost:5600\/v#[A-Za-z0-9]{4}-[A-Za-z0-9]{4}$/;
+// 8 letters and digits, with 1 to 3 single hyphens between them.
+const LINK =
+  /^http:\/\/localhost:5600\/v#(?=(?:-?[A-Za-z0-9]){8}$)[A-Za-z0-9]+(?:-[A-Za-z0-9]+){1,3}$/;
 const PASSWORD_FORMAT = /^[A-Z0-9]{6}$/;
 const HOUR = 3_600_000;
 
@@ -84,6 +86,21 @@ test.describe("Vaults — the owner's vaults and live text @ui", () => {
       await expect(page.getByRole("button", { name: "Rotate" })).toBeEnabled();
       await snap("new-vault");
       await expectAccessible(page);
+    });
+
+    await test.step("The whole link can be read and typed, on a wide and on a narrow screen", async () => {
+      const wide = page.viewportSize()!;
+      await expect(vaults.shareLinkId).toHaveText(link.split("#")[1]);
+      await expect(
+        page.getByText("Type it exactly as shown, including capitals and hyphens."),
+      ).toBeVisible();
+      for (const size of [wide, { width: 768, height: 900 }, { width: 320, height: 640 }]) {
+        await page.setViewportSize(size);
+        await vaults.expectLinkInFull();
+        await snap(`full-link-${size.width}`);
+      }
+      await expectAccessible(page);
+      await page.setViewportSize(wide);
     });
 
     await test.step("The list shows it with its name, ID, item count and time left", async () => {
@@ -387,9 +404,9 @@ test.describe("Vaults — the owner's vaults and live text @ui", () => {
     await vaults.saved();
     await page.waitForTimeout(600); // the debounced rename
     const vaultId = await vaults.vaultId();
-    const formatted = `${vaultId.slice(0, 4)}-${vaultId.slice(4)}`;
+    const bare = vaultId.replaceAll("-", "");
     const password = (await vaults.sharePassword.textContent()) ?? "";
-    const secrets = [text, marker, name, vaultId, formatted, password];
+    const secrets = [text, marker, name, vaultId, bare, password];
 
     await test.step("No request carries them", async () => {
       expect(sent.length).toBeGreaterThan(5);

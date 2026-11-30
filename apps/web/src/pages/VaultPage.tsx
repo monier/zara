@@ -66,38 +66,43 @@ async function decryptItems(opened: OpenedVault, items: VaultItem[]) {
   );
 }
 
-function CopyRow({
-  value,
-  label,
-  onCopied,
-  mono = true,
-  testId,
-}: {
-  value: string;
-  label: string;
-  onCopied: () => void;
-  mono?: boolean;
-  testId: string;
-}) {
+/**
+ * The share link in full, never shortened: people also read it from this screen and type it. The
+ * address wraps when it must; the vault ID is larger and never splits. Everything stays inline, so
+ * selecting the link by hand copies it without a line break.
+ */
+function ShareLink({ link, onCopied }: { link: string; onCopied: () => void }) {
+  const idStart = link.indexOf("#") + 1;
   return (
-    <div className="mt-1 flex items-center gap-1.5">
-      <span
-        data-testid={testId}
-        className={`min-w-0 flex-1 truncate rounded-lg bg-stone-100 px-2.5 py-1.5 text-sm dark:bg-stone-800 ${mono ? "font-mono" : ""}`}
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-semibold tracking-wide text-stone-600 uppercase dark:text-stone-300">
+          {strings.vault.link}
+        </p>
+        <Button
+          className="min-h-7 px-2 py-0.5 text-sm"
+          aria-label={strings.vault.copyLink}
+          onClick={() => {
+            void navigator.clipboard?.writeText(link).catch(() => undefined);
+            onCopied();
+          }}
+        >
+          {strings.vault.copy}
+        </Button>
+      </div>
+      <p
+        data-testid="share-link"
+        className="mt-1.5 rounded-lg bg-stone-100 px-2.5 py-1.5 font-mono text-sm [overflow-wrap:anywhere] slashed-zero dark:bg-stone-800"
       >
-        {value}
-      </span>
-      <Button
-        className="min-h-7 px-2 py-0.5 text-sm"
-        aria-label={label}
-        onClick={() => {
-          void navigator.clipboard?.writeText(value).catch(() => undefined);
-          onCopied();
-        }}
-      >
-        {strings.vault.copy}
-      </Button>
-    </div>
+        {link.slice(0, idStart)}
+        <span
+          data-testid="share-link-id"
+          className="inline-block text-xl font-bold tracking-wider whitespace-nowrap"
+        >
+          {link.slice(idStart)}
+        </span>
+      </p>
+    </>
   );
 }
 
@@ -728,13 +733,8 @@ export default function VaultPage({
           <aside aria-label={strings.vault.side} className="max-md:order-first">
             <div className="rounded-xl border border-stone-200 bg-white p-4 dark:border-stone-800 dark:bg-stone-900">
               <div className="mb-3.5">
-                <p className="text-xs font-semibold tracking-wide text-stone-600 uppercase dark:text-stone-300">
-                  {strings.vault.link}
-                </p>
-                <CopyRow
-                  value={shareLink}
-                  label={strings.vault.copyLink}
-                  testId="share-link"
+                <ShareLink
+                  link={shareLink}
                   onCopied={() => setNotice(strings.vault.copied(strings.vault.link))}
                 />
                 <p className="mt-1.5 text-sm text-stone-600 dark:text-stone-300">

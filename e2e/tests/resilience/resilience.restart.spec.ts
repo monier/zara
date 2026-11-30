@@ -369,7 +369,7 @@ test.describe("Resilience — restarts and what the server keeps @ui", () => {
           ];
         };
         const secrets: Record<string, string[]> = {
-          "vault ID": [shared.vaultId, `${shared.vaultId.slice(0, 4)}-${shared.vaultId.slice(4)}`],
+          "vault ID": [shared.vaultId, shared.vaultId.replaceAll("-", "")],
           "share password": [shared.password],
           "account password (the encryption passphrase)": [ADMIN.password, PASSWORD],
           "client secret": [secretValue],

@@ -6,6 +6,7 @@ export class VaultPage {
   readonly rows: Locator;
   readonly name: Locator;
   readonly shareLink: Locator;
+  readonly shareLinkId: Locator;
   readonly sharePassword: Locator;
   readonly saveState: Locator;
   readonly blocks: Locator;
@@ -28,6 +29,7 @@ export class VaultPage {
     this.rows = page.getByTestId("vault-row");
     this.name = page.getByLabel("Vault name");
     this.shareLink = page.getByTestId("share-link");
+    this.shareLinkId = page.getByTestId("share-link-id");
     this.sharePassword = page.getByTestId("share-password");
     this.saveState = page.getByTestId("save-state");
     this.blocks = page.getByTestId("text-block");
@@ -77,9 +79,42 @@ export class VaultPage {
     await expect(this.saveState).toHaveText("Saved", { timeout: 10_000 });
   }
 
-  /** The vault ID shown in the link, without its hyphen. */
+  /**
+   * Checks that the whole link can be read: nothing is cut off, its ID stays on one line, and
+   * selecting it by hand gives exactly the link.
+   */
+  async expectLinkInFull(): Promise<void> {
+    await this.shareLink.scrollIntoViewIfNeeded();
+    const shown = await this.shareLink.evaluate((element) => {
+      const id = element.querySelector('[data-testid="share-link-id"]')!;
+      const box = element.getBoundingClientRect();
+      const idBox = id.getBoundingClientRect();
+      const selection = window.getSelection()!;
+      selection.selectAllChildren(element);
+      const selected = selection.toString();
+      selection.removeAllRanges();
+      return {
+        cutOff: element.scrollWidth > element.clientWidth,
+        ellipsis: getComputedStyle(element).textOverflow === "ellipsis",
+        idInside: idBox.left >= box.left && idBox.right <= box.right,
+        idLines: Math.round(idBox.height / parseFloat(getComputedStyle(id).lineHeight)),
+        onScreen: box.left >= 0 && box.right <= document.documentElement.clientWidth,
+        selectedIsLink: selected === element.textContent,
+      };
+    });
+    expect(shown).toEqual({
+      cutOff: false,
+      ellipsis: false,
+      idInside: true,
+      idLines: 1,
+      onScreen: true,
+      selectedIsLink: true,
+    });
+  }
+
+  /** The vault ID shown in the link, hyphens included: they are part of it. */
   async vaultId(): Promise<string> {
     const link = (await this.shareLink.textContent()) ?? "";
-    return link.split("#")[1].replace("-", "");
+    return link.split("#")[1];
   }
 }

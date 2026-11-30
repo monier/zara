@@ -3,7 +3,7 @@
 ## What it does
 
 A signed-in user creates a short-lived **vault**, puts rich-text items and files in it (any number,
-any order), and shares it through a short link (`/v#xxxx-xxxx`) plus a 6-character password. A
+any order), and shares it through a short link (`/v#<ID>`) plus a 6-character password. A
 **viewer** needs no account: with the link and the password they see the content live and can
 read and download, never change it. Everything is encrypted in the browser; the server stores and
 relays ciphertext only.
@@ -24,7 +24,8 @@ keys.
 
 ## Key numbers
 
-- Vault ID: 8 characters `A–Z a–z 0–9`, shown `xxxx-xxxx`; travels in the URL fragment, never sent
+- Vault ID: 8 characters `A–Z a–z 0–9` plus 1 to 3 hyphens at random positions (63 layouts), all
+  significant; travels in the URL fragment, never sent
   to the server. Share password: 6 characters `A–Z 0–9`.
 - Expiry: 5 h by default, changeable, never more than 7 days after creation; at expiry all
   ciphertext is deleted.

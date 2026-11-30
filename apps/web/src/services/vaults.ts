@@ -54,7 +54,7 @@ export async function accountKey(): Promise<CryptoKey> {
 /** A vault opened in this browser: its key and the owner's decrypted copies. */
 export interface OpenedVault {
   vaultKey: CryptoKey;
-  /** The canonical 8-character vault ID (no hyphen) — also part of every item's AAD. */
+  /** The vault ID exactly as shared, hyphens included — also part of every item's AAD. */
   vaultId: string;
   password: string;
   name: string;

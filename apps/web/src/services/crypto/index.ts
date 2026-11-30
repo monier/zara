@@ -18,7 +18,6 @@ export {
 } from "./keys";
 export {
   buildShareLink,
-  formatVaultId,
   generateSharePassword,
   generateTemporaryPassword,
   generateVaultId,

@@ -51,7 +51,7 @@ changePassword, setPassphrase, unlock}`); it revalidates the account with `GET /
 - Viewer: `pages/ViewerPage.tsx` is its own lazy chunk (no toolbar, no upload code, no
   administration); text renders through `components/ReadOnlyText.tsx` (read-only Tiptap on the
   shared schema of `components/richText.ts`). The flows live in `services/viewer.ts`: the vault ID
-  from the fragment (or typed, hyphens anywhere, then written back to the fragment with
+  from the fragment (or typed, exactly as shared, then written back to the fragment with
   `history.replaceState`) is resolved to the tag and the link secret; only the tag and the verifier
   are sent; the unwrapped vault key is kept non-extractable in the key store under
   `vaultKeyId(tag)` and forgotten when the server refuses the session. The gate re-reads `hello`

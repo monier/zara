@@ -74,19 +74,40 @@ test.describe("Retention — job routes @api", () => {
     const admin = await adminApi(browser, await newApi());
     const main = new JobsApi(admin);
     const peer = new JobsApi(new AdminApi(await newApi({ baseURL: PEER_URL }), admin.cookie));
-    await main.waitIdle("account-retention");
+    // A run takes a few milliseconds, so on a busy machine it can end before the other request
+    // arrives, and a second run is then right. Every round must therefore be one shared run or two
+    // runs that never overlapped, and at least one round must be a shared run.
+    const shared = await test.step("Both instances are asked at once", async () => {
+      for (let round = 1; round <= 10; round++) {
+        await main.waitIdle("account-retention");
+        const [a, b] = await Promise.all([
+          main.runNow("account-retention"),
+          peer.runNow("account-retention"),
+        ]);
+        if (a.run.id === b.run.id) {
+          expect([a.alreadyRunning, b.alreadyRunning].filter((x) => !x)).toHaveLength(1);
+          return a;
+        }
+        expect([a.alreadyRunning, b.alreadyRunning]).toEqual([false, false]);
+        const ids = [a.run.id, b.run.id].sort((x, y) => x - y);
+        await main.waitRun(ids[0]);
+        await main.waitRun(ids[1]);
+        const [gap] = await query<{ sequential: boolean }>(
+          `SELECT later.created_at >= earlier.finalized_at AS sequential
+             FROM river_job earlier, river_job later WHERE earlier.id = $1 AND later.id = $2`,
+          ids,
+        );
+        expect(gap.sequential, "two runs never overlap").toBe(true);
+      }
+      throw new Error("in 10 rounds, no two requests met the same run");
+    });
 
-    const [a, b] = await test.step("Both instances are asked at once", () =>
-      Promise.all([main.runNow("account-retention"), peer.runNow("account-retention")]));
-    expect(a.run.id, "the same run on both instances").toBe(b.run.id);
-    expect([a.alreadyRunning, b.alreadyRunning].filter((x) => !x)).toHaveLength(1);
-
-    const run = await main.waitRun(a.run.id);
+    const run = await main.waitRun(shared.run.id);
     expect(run.trigger).toBe("manual");
     expect(run.name).toBe("Account retention — delete accounts inactive for 90 days");
     expect(run.removed).toBeDefined();
     const runs = await peer.runs();
-    expect(runs.filter((r) => r.id === a.run.id)).toHaveLength(1);
+    expect(runs.filter((r) => r.id === shared.run.id)).toHaveLength(1);
   });
 
   test("12 Changing a vault's expiry re-plans its own deletion: one job, at the new time, earlier or later", async ({

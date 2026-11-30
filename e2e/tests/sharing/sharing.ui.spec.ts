@@ -77,7 +77,22 @@ async function openAsViewer(
 
 /** Another well-formed vault ID: the last character changed. */
 function otherId(id: string): string {
-  return `${id.slice(0, 7)}${id[7] === "Z" ? "Y" : "Z"}`;
+  return `${id.slice(0, -1)}${id.endsWith("Z") ? "Y" : "Z"}`;
+}
+
+/** The same letters and digits with the same number of hyphens, one of them in another gap. */
+function movedHyphen(id: string): string {
+  const symbols = id.replaceAll("-", "");
+  const used = new Set<number>();
+  let seen = 0;
+  for (const c of id) {
+    if (c === "-") used.add(seen);
+    else seen += 1;
+  }
+  const free = [1, 2, 3, 4, 5, 6, 7].find((gap) => !used.has(gap))!;
+  used.delete([...used][0]);
+  used.add(free);
+  return [...symbols].map((c, i) => (used.has(i) ? `-${c}` : c)).join("");
 }
 
 /** Presses Tab until `target` has focus — keyboard only — failing after `max` presses. */
@@ -152,7 +167,7 @@ test.describe("Sharing — the link, the password and the viewer @ui", () => {
     }
   });
 
-  test("02 The viewer types the address: without hyphen, with the usual one and with odd ones it is the same vault; a wrong ID counts against no vault", async ({
+  test("02 The viewer types the address: only the exact ID opens the vault; a wrong ID, or one whose hyphens are missing or moved, counts against no vault", async ({
     page,
     browser,
     newApi,
@@ -189,20 +204,23 @@ test.describe("Sharing — the link, the password and the viewer @ui", () => {
         await snapPage(viewerPage, testInfo, 2, "wrong-id");
       });
       for (const [label, typed] of [
-        ["without hyphen", id],
-        ["with the usual hyphen", `${id.slice(0, 4)}-${id.slice(4)}`],
-        [
-          "with hyphens in odd places",
-          // 12 characters at most, as the field allows (the mockup's maxlength).
-          `${id.slice(0, 1)}-${id.slice(1, 3)}--${id.slice(3, 7)}-${id.slice(7)}`,
-        ],
+        ["without its hyphens", id.replaceAll("-", "")],
+        ["with a hyphen moved", movedHyphen(id)],
       ] as const) {
-        await test.step(`Typed ${label}: the same vault opens`, async () => {
+        await test.step(`Typed ${label}: not available, nothing counted`, async () => {
+          expect(typed).not.toBe(id);
           await typeAddress(typed);
-          await expect(viewer.block(1)).toHaveText("Shared notes", { timeout: 20_000 });
-          expect(new URL(viewerPage.url()).hash).toBe(`#${id.slice(0, 4)}-${id.slice(4)}`);
+          await expect(viewer.error).toHaveText("That vault isn't available. Check the ID.", {
+            timeout: 20_000,
+          });
+          expect((await shareRow(shared.serverId)).failed_total).toBe(0);
         });
       }
+      await test.step("Typed exactly as shown: the vault opens", async () => {
+        await typeAddress(id);
+        await expect(viewer.block(1)).toHaveText("Shared notes", { timeout: 20_000 });
+        expect(new URL(viewerPage.url()).hash).toBe(`#${id}`);
+      });
       const attempts = await query<{ succeeded: boolean }>(
         "SELECT a.succeeded FROM viewer_attempts a WHERE a.vault_id = $1",
         [shared.serverId],
@@ -616,19 +634,17 @@ test.describe("Sharing — the link, the password and the viewer @ui", () => {
         );
       });
       await openAsViewer(viewerPage, shared);
-      const hyphenated = `${shared.vaultId.slice(0, 4)}-${shared.vaultId.slice(4)}`;
+      const bare = shared.vaultId.replaceAll("-", "");
       // What leaves the browser: the path and query of each URL (a fragment is never sent), the
       // body and the headers (Referrer-Policy: no-referrer).
       const leaks = seen.filter(({ url, rest }) => {
         const sent = `${new URL(url).pathname}${new URL(url).search} ${rest}`;
-        return [shared.vaultId, hyphenated, shared.password].some((secret) =>
-          sent.includes(secret),
-        );
+        return [shared.vaultId, bare, shared.password].some((secret) => sent.includes(secret));
       });
       expect(leaks).toEqual([]);
       expect(seen.length).toBeGreaterThan(3);
       const hits = await columnsContaining({
-        text: [shared.vaultId, hyphenated, shared.password],
+        text: [shared.vaultId, bare, shared.password],
         bytes: [Buffer.from(shared.vaultId), Buffer.from(shared.password)],
       });
       expect(hits).toEqual([]);

@@ -339,7 +339,7 @@ export const strings = {
     copyLink: "Copy link",
     copyPassword: "Copy password",
     copied: (what: string) => `${what} copied.`,
-    linkHint: "Short enough to type. Hyphens are optional.",
+    linkHint: "Type it exactly as shown, including capitals and hyphens.",
     password: "Password",
     rotate: "Rotate",
     rotateTitle: "Generate a new password",

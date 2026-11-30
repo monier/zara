@@ -30,13 +30,13 @@ describe("deriveLink", () => {
     expect(toHex(tag)).toBe(V.link.tag);
   });
 
-  it("gives the same tag whatever hyphens the ID was typed with, and a different one for another case", async () => {
-    const plain = await deriveLink("Ab3x9KqT", instanceSalt, DEFAULT_KDF_PARAMS);
-    const hyphenated = await deriveLink("-Ab3x-9KqT", instanceSalt, DEFAULT_KDF_PARAMS);
-    const lower = await deriveLink("ab3x9kqt", instanceSalt, DEFAULT_KDF_PARAMS);
+  it("gives a different tag when a hyphen is missing or moved, or the case differs", async () => {
+    const tags = new Set<string>();
+    for (const id of ["Ab-3x9KqT", "Ab3-x9KqT", "Ab3x9KqT", "ab-3x9kqt"]) {
+      tags.add(toHex((await deriveLink(id, instanceSalt, DEFAULT_KDF_PARAMS)).tag));
+    }
 
-    expect(toHex(hyphenated.tag)).toBe(toHex(plain.tag));
-    expect(toHex(lower.tag)).not.toBe(toHex(plain.tag));
+    expect(tags.size).toBe(4);
   });
 
   it("returns a non-extractable link secret", async () => {
@@ -69,10 +69,10 @@ describe("share material", () => {
 
   it("round-trips: the viewer's verifier matches and openShare returns a non-extractable copy of the same vault key", async () => {
     const { vaultKey, extractableVaultKey } = await newVault();
-    const { linkSecret } = await deriveLink("Ab3x9KqT", instanceSalt, DEFAULT_KDF_PARAMS);
+    const { linkSecret } = await deriveLink("Ab-3x9K-qT", instanceSalt, DEFAULT_KDF_PARAMS);
     const material = await createShareMaterial(linkSecret, "7QK2ZD", extractableVaultKey);
 
-    const viewerLink = await deriveLink("Ab3x-9KqT", instanceSalt, DEFAULT_KDF_PARAMS);
+    const viewerLink = await deriveLink("Ab-3x9K-qT", instanceSalt, DEFAULT_KDF_PARAMS);
     const verifier = await computeVerifier(viewerLink.linkSecret, "7QK2ZD", material.shareSalt);
     const viewerKey = await openShare(
       viewerLink.linkSecret,

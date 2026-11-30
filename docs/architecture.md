@@ -87,7 +87,7 @@ graph TD
   (with the pending count) and Settings only to `Global-ReadWrite`.
 - Vaults (`/api/v1/vaults/*`, `Vault-Read` for reads and the stream, `Vault-Write` for changes,
   ownership in the service — another person's vault, a SuperAdmin's view included, is `404`):
-  "New vault" runs entirely in the browser — a random 8-character vault ID and 6-character
+  "New vault" runs entirely in the browser — a random vault ID (8 letters and digits, 1 to 3 hyphens in random gaps) and 6-character
   password, a new vault key wrapped under the account key, the tag and share material derived
   from the ID (one Argon2id run), the owner's sealed copies of the name, ID and password — and
   sends only that; a tag collision (`409 TAG_TAKEN`) draws another ID. Items are text blocks
@@ -107,8 +107,8 @@ graph TD
   and the vault and sends a keep-alive comment. The browser fetches what an event names, and
   reloads the vault when a seq is skipped or a (re)connection's `hello` differs from its last seq.
 - Sharing (plan sections 3.2, 6.2): the viewer app at `/v` is its own lazy chunk (read-only
-  Tiptap, no toolbar). The vault ID stays in the fragment (`/v#xxxx-xxxx`) or is typed (hyphens
-  anywhere); the browser derives the tag and the link secret (Argon2id) and sends only the tag
+  Tiptap, no toolbar). The vault ID stays in the fragment (`/v#<ID>`) or is typed exactly
+  (hyphens are part of the Argon2id input, so a missing or moved one gives another tag); the browser derives the tag and the link secret (Argon2id) and sends only the tag
   (`POST /share/{tag}/hello`: viewer cookie, share salt, `pwEpoch`, attempt state) and the verifier
   (`POST /share/{tag}/unlock`). Attempts are decided in one transaction holding the vault's row
   lock: only failures count, 3 per viewer per rolling 24 h, 30 s after each, refused attempts
@@ -251,6 +251,9 @@ graph TD
   retention. Discovery and keys are fetched per flow: nothing is cached. Issuers must be https
   except with `ZARA_DEV_OIDC_HTTP=enabled` (local Compose files only). Any failure sends the
   browser to `/signin?sso=failed` (the reason is logged, never a token, code or secret).
+- Share link: the owner's vault page always shows the whole link, wrapped and never cut off, with
+  the vault ID larger and on one line, because people also type it. Capitals and hyphens are
+  significant. Vaults created before this rule have an ID without hyphens.
 - Password length: at least 8 characters (`MIN_PASSWORD_LENGTH`, `apps/web/src/services/account.ts`)
   for a registration, a changed password and an SSO passphrase. Only the browser can check it: the
   server never receives the password.
