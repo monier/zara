@@ -92,7 +92,8 @@ All cryptography runs in the browser (`apps/web/src/services/crypto/`): Argon2id
 for the two low-entropy secrets — the account password or passphrase, and the vault ID — and
 WebCrypto AES-256-GCM, HKDF-SHA-256 and HMAC-SHA-256 for everything else.
 
-- **Accounts.** The password (or SSO passphrase) never leaves the browser. It derives an auth key —
+- **Accounts.** The password (or SSO passphrase) has at least 8 characters, checked in the browser
+  only, because it never leaves it. It derives an auth key —
   the server stores only its own Argon2id of it — and a key-encryption key that wraps a random
   account key. That account key is kept in the browser as a non-extractable key until sign-out, so
   vaults reopen after a reload or a browser restart without typing the password again; on another

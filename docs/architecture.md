@@ -251,6 +251,9 @@ graph TD
   retention. Discovery and keys are fetched per flow: nothing is cached. Issuers must be https
   except with `ZARA_DEV_OIDC_HTTP=enabled` (local Compose files only). Any failure sends the
   browser to `/signin?sso=failed` (the reason is logged, never a token, code or secret).
+- Password length: at least 8 characters (`MIN_PASSWORD_LENGTH`, `apps/web/src/services/account.ts`)
+  for a registration, a changed password and an SSO passphrase. Only the browser can check it: the
+  server never receives the password.
 - Encryption passphrase (assumption A-5): an SSO account has no password, so after its first
   approved sign-in the browser asks for a separate passphrase, derives the same key material as a
   registration (Argon2id → auth key and KEK, a new account key wrapped under the KEK) and sends it

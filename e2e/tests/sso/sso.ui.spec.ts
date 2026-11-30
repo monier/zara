@@ -185,7 +185,7 @@ test.describe("Single sign-on — provider, sign-in and passphrase @ui", () => {
         await passphrase.repeat.fill("short");
         await passphrase.set.click();
         await expect(passphrase.setHeading).toBeVisible();
-        await expect(passphrase.passphrase).toHaveAttribute("minlength", "12");
+        await expect(passphrase.passphrase).toHaveAttribute("minlength", "8");
         await passphrase.passphrase.fill(PASSPHRASE);
         await passphrase.repeat.fill(`${PASSPHRASE}!`);
         await passphrase.set.click();

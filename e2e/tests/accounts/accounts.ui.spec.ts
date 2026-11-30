@@ -27,14 +27,34 @@ test.describe("Accounts — registration, sign-in and sessions @ui", () => {
     const auth = new AuthPage(page);
     const owner = new OwnerPage(page);
     const email = uniqueEmail("pending");
+    // Exactly the shortest accepted password (8 characters).
+    const shortest = "8-chars!";
+    const registrations: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().endsWith("/api/v1/auth/register")) registrations.push(request.url());
+    });
 
-    await test.step("Register a second account", async () => {
+    await test.step("A 7-character password is refused on the device", async () => {
       await auth.open("register");
-      await auth.fillRegistration(email, PASSWORD);
+      await expect(auth.password).toHaveAttribute("minlength", "8");
+      // Without the browser's own check, the application's check must refuse it.
+      await auth.password.evaluate((input) => input.removeAttribute("minlength"));
+      await auth.fillRegistration(email, shortest.slice(0, 7));
+      await snap("register-short-password-before");
+      await auth.submitRegister.click();
+      await expect(auth.error).toHaveText("Use at least 8 characters.");
+      expect(registrations).toEqual([]);
+      await snap("register-short-password-after");
+    });
+
+    await test.step("Register a second account with 8 characters", async () => {
+      await auth.open("register");
+      await auth.fillRegistration(email, shortest);
       await snap("register-second-account-before");
       await auth.submitRegister.click();
       await expect(owner.pendingHeading).toBeVisible({ timeout: 15_000 });
       await expect(owner.pendingText).toContainText(email);
+      expect(registrations).toHaveLength(1);
       await snap("register-second-account-after");
       await expectAccessible(page);
     });
@@ -42,7 +62,7 @@ test.describe("Accounts — registration, sign-in and sessions @ui", () => {
     await test.step("Go back and sign in again: the same waiting screen", async () => {
       await owner.backToSignIn.click();
       await expect(auth.submitSignIn).toBeVisible();
-      await auth.fillSignIn(email, PASSWORD);
+      await auth.fillSignIn(email, shortest);
       await snap("sign-in-pending-before");
       await auth.submitSignIn.click();
       await expect(owner.pendingHeading).toBeVisible({ timeout: 15_000 });

@@ -16,8 +16,8 @@ import {
   toBase64Url,
 } from "./crypto";
 
-/** Shortest password accepted for a new account or a new password. */
-export const MIN_PASSWORD_LENGTH = 12;
+/** Shortest password accepted for a new account, a new password or a new SSO passphrase. */
+export const MIN_PASSWORD_LENGTH = 8;
 
 /**
  * The key material of a new account protected by `password`: a fresh salt, the derived auth key,

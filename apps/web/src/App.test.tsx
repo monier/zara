@@ -12,7 +12,7 @@ const account = vi.hoisted(() => ({
   signOut: vi.fn(),
   changePassword: vi.fn(),
   forgetKeys: vi.fn(),
-  MIN_PASSWORD_LENGTH: 12,
+  MIN_PASSWORD_LENGTH: 8,
 }));
 vi.mock("./services/account", () => account);
 
@@ -160,16 +160,16 @@ describe("App", () => {
     expect(window.location.pathname).toBe("/register");
   });
 
-  it("refuses a password shorter than 12 characters and two different passwords", async () => {
+  it("refuses a password shorter than 8 characters and two different passwords", async () => {
     window.history.replaceState(null, "", "/register");
     render(<App />);
     await userEvent.type(await screen.findByLabelText("Email"), "jane.doe@example.com");
-    await userEvent.type(screen.getByLabelText("Password"), "short pass1");
-    await userEvent.type(screen.getByLabelText("Repeat password"), "short pass1");
+    await userEvent.type(screen.getByLabelText("Password"), "short 7");
+    await userEvent.type(screen.getByLabelText("Repeat password"), "short 7");
     // Bypass native constraint validation to exercise the app's own check.
     screen.getByLabelText("Password").removeAttribute("minlength");
     await userEvent.click(screen.getByRole("button", { name: "Register" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Use at least 12 characters.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Use at least 8 characters.");
 
     await userEvent.type(screen.getByLabelText("Password"), "-and-more");
     await userEvent.click(screen.getByRole("button", { name: "Register" }));
