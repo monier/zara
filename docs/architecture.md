@@ -152,8 +152,8 @@ graph TD
   first.
 - Retention jobs (plan section 9.2): River periodic jobs, durable in PostgreSQL. Every API
   instance runs a River client (started once its migrations are applied) that works the queue
-  `retention`; River's elected leader alone inserts the scheduled runs — `vault-retention` at the
-  start of every minute, `account-retention` daily at 03:00 UTC — and each insertion carries the
+  `retention`; River's elected leader alone inserts the scheduled runs — `vault-retention` at
+  minute 0 of every hour (the safety net), `account-retention` daily at 03:00 UTC — and each insertion carries the
   dedupe rule (the job kind, over the waiting, running and retrying states), so a tick or a "Run
   now" never starts a second run while one is under way, whatever the number of instances. A run
   is a River job row (its id is the run id); the worker (`controllers/retention_jobs.go`) makes one
@@ -172,7 +172,25 @@ graph TD
   `vault.gone`; chunks after the commit) — never an account whose role grants `Global-ReadWrite`,
   re-checked after locking the row so a promotion or a sign-in in the meantime wins. Pausing a job
   (`job_schedules`) stops its scheduled runs on every instance; "Run now" still runs it, and
-  request-time checks keep an expired vault unreachable meanwhile. Administration:
+  request-time checks keep an expired vault unreachable meanwhile.
+- Per-vault expiry (plan section 9.2): each vault has one River job `vault-expiry` (args: the
+  vault's row id only, also its unique key), due at its `expires_at`. It is inserted with
+  `InsertTx` in the transaction that creates the vault, and replaced in the transaction of every
+  expiry change (`PUT /vaults/{id}`): `JobDeleteManyTx` removes the vault's pending job (kind,
+  pending states, row id in the args), then `InsertTx` plans the new one — River's unique
+  insertion has no replace mode, so the delete comes first and the unique key keeps it to one job
+  per vault. Deleting a vault from the UI, with its account (deleted, reset, or by the account
+  job) or by the hourly sweep removes its pending job in the same transaction. The worker
+  (`VaultExpiryWorker`, one call to `RetentionService.ExpireVault`) locks the vault and deletes it
+  only if `expires_at <= now()` (database clock), through the sweep's path (rows, `vault.gone`,
+  chunks after the commit); a vault already gone is a no-op; a vault not yet due — the expiry
+  moved later while the job was already running, so River could not delete it — deletes nothing
+  and snoozes the job until the expiry it read. The vault retention job's pause switch also
+  pauses these runs (they record "skipped"; the sweep takes the vault once resumed). At start,
+  each instance plans a job for every vault that has none (`BackfillVaultExpiry`, idempotent
+  through the unique key). Runs show in the history once due, named `Vault expiry — delete vault
+  <first 8 characters of the row id>`. Deleting a vault from the UI involves no job.
+  Administration:
   `GET /admin/jobs`, `PUT /admin/jobs/{key}` (`enabled`), `POST /admin/jobs/{key}/run` (202, the
   run or the one already under way), `GET /admin/job-runs`, `GET /admin/job-runs/{id}` —
   `Global-ReadWrite` only (deviation D-5); the Jobs page polls them. A `BLOB_DIR` belongs to exactly

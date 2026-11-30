@@ -26,7 +26,10 @@ type DefaultVaultService struct {
 	pool     *pgxpool.Pool
 	settings SettingsService
 	// blobs holds file chunks; deleting a file item or a vault removes them after the commit.
-	blobs  blobs.Store
+	blobs blobs.Store
+	// expiry keeps each vault's expiry job in step with it, in the same transaction (nil in tests
+	// that do not involve jobs).
+	expiry VaultExpiryPlanner
 	logger *slog.Logger
 }
 
@@ -38,6 +41,12 @@ func NewVaultService(pool *pgxpool.Pool, settings SettingsService, logger *slog.
 // WithBlobs sets the chunk store whose chunks deletions remove (nil in text-only tests).
 func (s *DefaultVaultService) WithBlobs(store blobs.Store) *DefaultVaultService {
 	s.blobs = store
+	return s
+}
+
+// WithExpiry sets the planner of the per-vault expiry jobs (plan section 9.2).
+func (s *DefaultVaultService) WithExpiry(planner VaultExpiryPlanner) *DefaultVaultService {
+	s.expiry = planner
 	return s
 }
 
@@ -81,17 +90,25 @@ func (s *DefaultVaultService) Create(ctx context.Context, in CreateVaultInputs) 
 		return VaultDetail{}, err
 	}
 	verifierHash := sha256.Sum256(in.Verifier)
-	row, err := db.New(s.pool).InsertVault(ctx, db.InsertVaultParams{
-		ID: id, OwnerID: in.Owner, Tag: in.Tag, EncVaultID: in.EncVaultID, EncName: in.EncName,
-		WrappedVkOwner: in.WrappedVKOwner, LifetimeHours: int32(hours), MaxLifetimeHours: int32(maxHours),
-		ShareSalt: in.ShareSalt, VerifierHash: verifierHash[:], WrappedVkShare: in.WrappedVKShare,
-		EncPassword: in.EncPassword, Actor: uuidString(in.Owner),
+	// The vault and its expiry job are one transaction: neither exists without the other.
+	var row db.Vault
+	err = inTxWith(ctx, s.pool, func(tx pgx.Tx, q *db.Queries) error {
+		row, err = q.InsertVault(ctx, db.InsertVaultParams{
+			ID: id, OwnerID: in.Owner, Tag: in.Tag, EncVaultID: in.EncVaultID, EncName: in.EncName,
+			WrappedVkOwner: in.WrappedVKOwner, LifetimeHours: int32(hours), MaxLifetimeHours: int32(maxHours),
+			ShareSalt: in.ShareSalt, VerifierHash: verifierHash[:], WrappedVkShare: in.WrappedVKShare,
+			EncPassword: in.EncPassword, Actor: uuidString(in.Owner),
+		})
+		if isUniqueViolation(err) {
+			return ErrTagTaken
+		}
+		if err != nil {
+			return fmt.Errorf("create vault: %w", err)
+		}
+		return planExpiry(ctx, s.expiry, tx, id, row.ExpiresAt.Time)
 	})
-	if isUniqueViolation(err) {
-		return VaultDetail{}, ErrTagTaken
-	}
 	if err != nil {
-		return VaultDetail{}, fmt.Errorf("create vault: %w", err)
+		return VaultDetail{}, err
 	}
 	s.logger.InfoContext(ctx, "vault created", slog.String("vaultId", uuidString(id)), slog.String("owner", uuidString(in.Owner)))
 	return detail(row, nil), nil
@@ -121,7 +138,7 @@ func (s *DefaultVaultService) Get(ctx context.Context, owner, id pgtype.UUID) (V
 // Update implements VaultService.
 func (s *DefaultVaultService) Update(ctx context.Context, in UpdateVaultInputs) (VaultDetail, error) {
 	var out VaultDetail
-	err := inTx(ctx, s.pool, func(q *db.Queries) error {
+	err := inTxWith(ctx, s.pool, func(tx pgx.Tx, q *db.Queries) error {
 		locked, err := lockVault(ctx, q, in.Owner, in.ID)
 		if err != nil {
 			return err
@@ -144,6 +161,12 @@ func (s *DefaultVaultService) Update(ctx context.Context, in UpdateVaultInputs) 
 			return fmt.Errorf("read items: %w", err)
 		}
 		out = detail(row, items)
+		// The expiry job follows the expiry, in this transaction: the pending one is replaced.
+		if !row.ExpiresAt.Time.Equal(locked.ExpiresAt.Time) {
+			if err := planExpiry(ctx, s.expiry, tx, in.ID, row.ExpiresAt.Time); err != nil {
+				return err
+			}
+		}
 		return notifyVault(ctx, q, in.ID, row.Seq, EventVaultUpdated, pgtype.UUID{})
 	})
 	return out, err
@@ -151,13 +174,18 @@ func (s *DefaultVaultService) Update(ctx context.Context, in UpdateVaultInputs) 
 
 // Delete implements VaultService.
 func (s *DefaultVaultService) Delete(ctx context.Context, owner, id pgtype.UUID) error {
-	err := inTx(ctx, s.pool, func(q *db.Queries) error {
+	// Immediate (plan section 9.2): rows and vault.gone in this transaction, which also removes the
+	// vault's pending expiry job; chunks right after it commits. No job is involved.
+	err := inTxWith(ctx, s.pool, func(tx pgx.Tx, q *db.Queries) error {
 		row, err := q.DeleteOwnerVault(ctx, db.DeleteOwnerVaultParams{ID: id, OwnerID: owner})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
 		if err != nil {
 			return fmt.Errorf("delete vault: %w", err)
+		}
+		if err := cancelExpiry(ctx, s.expiry, tx, []pgtype.UUID{row.ID}); err != nil {
+			return err
 		}
 		return notifyVault(ctx, q, row.ID, row.Seq+1, EventVaultGone, pgtype.UUID{})
 	})
@@ -355,8 +383,8 @@ func (s *DefaultVaultService) StreamState(ctx context.Context, principal Princip
 // deleteVaultsOfOwner removes every vault of an account inside the caller's transaction and tells
 // their open streams (account deleted, or its account key replaced by a reset — plan A-4). It
 // returns the vault ids: the caller removes their chunks (removeBlobs) once the transaction has
-// committed.
-func deleteVaultsOfOwner(ctx context.Context, q *db.Queries, owner pgtype.UUID) ([]pgtype.UUID, error) {
+// committed. Their pending expiry jobs are removed in the same transaction (expiry may be nil).
+func deleteVaultsOfOwner(ctx context.Context, tx pgx.Tx, q *db.Queries, expiry VaultExpiryPlanner, owner pgtype.UUID) ([]pgtype.UUID, error) {
 	rows, err := q.DeleteVaultsOfOwner(ctx, owner)
 	if err != nil {
 		return nil, fmt.Errorf("delete vaults: %w", err)
@@ -367,6 +395,9 @@ func deleteVaultsOfOwner(ctx context.Context, q *db.Queries, owner pgtype.UUID) 
 			return nil, err
 		}
 		ids = append(ids, row.ID)
+	}
+	if err := cancelExpiry(ctx, expiry, tx, ids); err != nil {
+		return nil, err
 	}
 	return ids, nil
 }
@@ -400,12 +431,17 @@ func samePermutation(items []db.VaultItem, ids []pgtype.UUID) bool {
 }
 
 func inTx(ctx context.Context, pool *pgxpool.Pool, fn func(q *db.Queries) error) error {
+	return inTxWith(ctx, pool, func(_ pgx.Tx, q *db.Queries) error { return fn(q) })
+}
+
+// inTxWith is inTx for work that also needs the transaction itself (River's transactional API).
+func inTxWith(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx, q *db.Queries) error) error {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if err := fn(db.New(tx)); err != nil {
+	if err := fn(tx, db.New(tx)); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

@@ -28,7 +28,7 @@ func (f *fakeJobs) known(job string) bool {
 }
 
 func (f *fakeJobs) Definitions(context.Context) ([]services.JobDefinition, error) {
-	return []services.JobDefinition{{Key: services.JobVaultRetention, Schedule: services.ScheduleEveryMinute, Enabled: true}}, nil
+	return []services.JobDefinition{{Key: services.JobVaultRetention, Schedule: services.ScheduleHourly, Enabled: true}}, nil
 }
 
 func (f *fakeJobs) SetEnabled(_ context.Context, _ pgtype.UUID, job string, enabled bool) (services.JobDefinition, error) {

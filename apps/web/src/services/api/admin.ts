@@ -90,19 +90,24 @@ export type RemovedCounts = Partial<
 
 export type JobKey = "vault-retention" | "account-retention";
 
+/** The kinds of run in the history: the two jobs, and each vault's own expiry job. */
+export type JobRunKind = JobKey | "vault-expiry";
+
 export type JobRunStatus =
   "queued" | "running" | "retrying" | "succeeded" | "skipped" | "failed" | "cancelled";
 
 /** One run of a retention job; `id` is its unique run id. */
 export interface JobRun {
   id: number;
-  job: JobKey;
+  job: JobRunKind;
   name: string;
   trigger: "schedule" | "manual";
   requestedBy: string | null;
   status: JobRunStatus;
   attempt: number;
   createdAt: string;
+  /** When the run is or was due (a vault expiry run: the vault's expiry). */
+  scheduledAt: string;
   startedAt: string | null;
   finishedAt: string | null;
   retentionDays: number | null;

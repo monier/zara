@@ -97,3 +97,17 @@ WHERE u.id = @id
     OR (u.status = 'pending' AND u.created_at < now() - make_interval(days => @retention_days::int)))
   AND NOT EXISTS (SELECT 1 FROM role_permissions rp
                   WHERE rp.role_code = u.role_code AND rp.permission_code = 'Global-ReadWrite');
+
+-- name: LockVaultForExpiry :one
+-- The vault a per-vault expiry job is about, under its row lock (the lock every owner change
+-- takes), with the database clock: the job decides on what is committed, not on its schedule.
+SELECT id, seq, expires_at, now()::timestamptz AS db_now FROM vaults WHERE id = @id FOR UPDATE;
+
+-- name: DeleteExpiredVault :one
+-- Deletes one vault whose expiry has passed (re-checked on the locked row).
+DELETE FROM vaults WHERE id = @id AND expires_at <= now() RETURNING id, seq;
+
+-- name: ListVaultExpiries :many
+-- Every vault (expired or not) with its expiry, by row id, a page at a time: the startup backfill
+-- of per-vault expiry jobs (vaults_pkey serves the order).
+SELECT id, expires_at FROM vaults WHERE id > @after ORDER BY id LIMIT @batch_size::int;

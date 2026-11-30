@@ -19,8 +19,10 @@ import (
 
 // DefaultUserAdminService implements UserAdminService over PostgreSQL.
 type DefaultUserAdminService struct {
-	pool   *pgxpool.Pool
-	blobs  blobs.Store
+	pool  *pgxpool.Pool
+	blobs blobs.Store
+	// expiry removes the pending expiry jobs of the vaults an account takes with it.
+	expiry VaultExpiryPlanner
 	logger *slog.Logger
 }
 
@@ -32,6 +34,12 @@ func NewUserAdminService(pool *pgxpool.Pool, logger *slog.Logger) *DefaultUserAd
 // WithBlobs sets the chunk store: deleting or resetting an account removes its vaults' chunks.
 func (s *DefaultUserAdminService) WithBlobs(store blobs.Store) *DefaultUserAdminService {
 	s.blobs = store
+	return s
+}
+
+// WithExpiry sets the planner whose pending per-vault expiry jobs a deletion removes.
+func (s *DefaultUserAdminService) WithExpiry(planner VaultExpiryPlanner) *DefaultUserAdminService {
+	s.expiry = planner
 	return s
 }
 
@@ -164,7 +172,7 @@ func (s *DefaultUserAdminService) Approve(ctx context.Context, actor, id pgtype.
 // Delete implements UserAdminService.
 func (s *DefaultUserAdminService) Delete(ctx context.Context, actor, id pgtype.UUID) error {
 	var removed []pgtype.UUID
-	err := s.inTx(ctx, func(q *db.Queries) error {
+	err := inTxWith(ctx, s.pool, func(tx pgx.Tx, q *db.Queries) error {
 		if err := q.LockAdministratorGuard(ctx); err != nil {
 			return fmt.Errorf("administrator guard: %w", err)
 		}
@@ -180,7 +188,7 @@ func (s *DefaultUserAdminService) Delete(ctx context.Context, actor, id pgtype.U
 		}
 		// The account's vaults go first, so their open streams are told (vault.gone); sessions go
 		// with the row (ON DELETE CASCADE). Their chunks are removed once this commits.
-		ids, err := deleteVaultsOfOwner(ctx, q, id)
+		ids, err := deleteVaultsOfOwner(ctx, tx, q, s.expiry, id)
 		if err != nil {
 			return err
 		}
@@ -206,7 +214,7 @@ func (s *DefaultUserAdminService) ResetPassword(ctx context.Context, in ResetPas
 	}
 	var out UserSummary
 	var removed []pgtype.UUID
-	err = s.inTx(ctx, func(q *db.Queries) error {
+	err = inTxWith(ctx, s.pool, func(tx pgx.Tx, q *db.Queries) error {
 		user, err := lockUser(ctx, q, in.ID)
 		if err != nil {
 			return err
@@ -235,7 +243,7 @@ func (s *DefaultUserAdminService) ResetPassword(ctx context.Context, in ResetPas
 		}
 		// The old account key is gone, so nothing wrapped under it can be opened again: the
 		// account's vaults are deleted (plan assumption A-4).
-		ids, err := deleteVaultsOfOwner(ctx, q, in.ID)
+		ids, err := deleteVaultsOfOwner(ctx, tx, q, s.expiry, in.ID)
 		if err != nil {
 			return err
 		}

@@ -202,14 +202,16 @@ export const strings = {
     names: {
       "vault-retention": "Vault retention",
       "account-retention": "Account retention",
+      "vault-expiry": "Vault expiry",
     } as Record<string, string>,
     descriptions: {
-      "vault-retention": () => "Deletes vaults past their expiry and uploads abandoned for a day.",
+      "vault-retention": () =>
+        "Deletes each vault the moment it expires, then every hour sweeps up any expired vault left and uploads abandoned for a day. Pausing it also pauses the deletion at expiry.",
       "account-retention": (days: number) =>
         `Deletes accounts not signed in for ${days} days and registrations never approved in that time. SuperAdmin accounts are kept.`,
     } as Record<string, (days: number) => string>,
     schedules: {
-      "every-minute": "Every minute",
+      hourly: "Every hour",
       "daily-03:00-utc": "Daily at 03:00 UTC",
     } as Record<string, string>,
     enable: (name: string) => `Enable ${name}`,
@@ -270,6 +272,7 @@ export const strings = {
       triggers: { schedule: "Schedule", manual: "Run now" } as Record<string, string>,
       attempt: "Attempt",
       queued: "Queued",
+      due: "Due",
       started: "Started",
       finished: "Finished",
       removed: "Removed",

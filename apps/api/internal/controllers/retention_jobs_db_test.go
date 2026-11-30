@@ -32,7 +32,7 @@ type everySecond struct{}
 func (everySecond) Next(t time.Time) time.Time { return t.UTC().Truncate(time.Second).Add(time.Second) }
 
 var fastSchedules = map[string]services.JobSchedule{
-	services.JobVaultRetention:   {Code: services.ScheduleEveryMinute, Schedule: everySecond{}},
+	services.JobVaultRetention:   {Code: services.ScheduleHourly, Schedule: everySecond{}},
 	services.JobAccountRetention: {Code: services.ScheduleDaily0300UTC, Schedule: services.DailyAt{Hour: 3}},
 }
 
@@ -112,7 +112,7 @@ func (f jobsFixture) instance(t *testing.T, schedules map[string]services.JobSch
 	t.Helper()
 	js := services.NewJobService(f.pool, f.settings, schedules, f.logger)
 	client, err := jobs.NewClient(f.pool, f.schema, f.logger, jobs.Options{
-		Workers:           NewRetentionWorkers(retention, f.logger),
+		Workers:           NewRetentionWorkers(retention, f.expiryService(), f.logger),
 		PeriodicJobs:      js.PeriodicJobs(),
 		Queues:            map[string]int{services.JobQueue: 2},
 		JobTimeout:        time.Minute,
@@ -315,3 +315,6 @@ func TestJobs_ARunCutByAStoppingInstanceIsFinishedByAnotherCountedOnce(t *testin
 	assert.Equal(t, int64(3), run.Removed[services.RemovedVaults], "both attempts counted, nothing twice")
 	assert.Zero(t, f.count(t, "SELECT count(*) FROM vaults"))
 }
+
+// expiryService is the service the per-vault expiry worker calls.
+func (f jobsFixture) expiryService() services.VaultExpiryService { return f.retention() }

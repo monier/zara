@@ -18,12 +18,12 @@ import (
 	"zara/api/internal/db"
 )
 
-// EveryMinute runs at the start of every minute (UTC). Aligned schedules let any instance compute
-// the next run the elected leader will insert.
-type EveryMinute struct{}
+// Hourly runs at the start of every hour (minute 0, UTC). Aligned schedules let any instance
+// compute the next run the elected leader will insert.
+type Hourly struct{}
 
 // Next implements river.PeriodicSchedule.
-func (EveryMinute) Next(t time.Time) time.Time { return t.UTC().Truncate(time.Minute).Add(time.Minute) }
+func (Hourly) Next(t time.Time) time.Time { return t.UTC().Truncate(time.Hour).Add(time.Hour) }
 
 // DailyAt runs once a day at Hour:00 UTC.
 type DailyAt struct{ Hour int }
@@ -44,9 +44,10 @@ type JobSchedule struct {
 	Schedule river.PeriodicSchedule
 }
 
-// DefaultJobSchedules are plan section 9.2's schedules.
+// DefaultJobSchedules are plan section 9.2's schedules. The vault retention job is the hourly
+// safety net: each vault is deleted at its expiry by its own job (JobVaultExpiry).
 var DefaultJobSchedules = map[string]JobSchedule{
-	JobVaultRetention:   {Code: ScheduleEveryMinute, Schedule: EveryMinute{}},
+	JobVaultRetention:   {Code: ScheduleHourly, Schedule: Hourly{}},
 	JobAccountRetention: {Code: ScheduleDaily0300UTC, Schedule: DailyAt{Hour: 3}},
 }
 
@@ -199,21 +200,26 @@ func (s *DefaultJobService) RunNow(ctx context.Context, actor pgtype.UUID, job, 
 	return RunNowOutputs{Run: toJobRun(inserted.Job, settings), AlreadyRunning: inserted.UniqueSkippedAsDuplicate}, nil
 }
 
+// historyFilter selects the runs of the history: the given kinds, without vault expiry jobs still
+// waiting for their vault's time (one per live vault — not history yet).
+const historyFilter = "kind = ANY($1) AND NOT (kind = '" + JobVaultExpiry + "' AND state = 'scheduled')"
+
 // Runs implements JobService. The page of ids and the total come from river_job; the rows are read
-// through the River client, which owns their format.
+// through the River client, which owns their format. Runs are ordered by when they were due, so a
+// vault expiry job planned days ago shows where it ran, not where it was planned.
 func (s *DefaultJobService) Runs(ctx context.Context, job string, skip, take int) ([]JobRun, int, error) {
-	kinds := JobKeys
+	kinds := runKinds
 	if job != "" {
-		if !s.known(job) {
+		if !slices.Contains(runKinds, job) {
 			return nil, 0, ErrNotFound
 		}
 		kinds = []string{job}
 	}
 	var total int
-	if err := s.pool.QueryRow(ctx, "SELECT count(*) FROM river_job WHERE kind = ANY($1)", kinds).Scan(&total); err != nil {
+	if err := s.pool.QueryRow(ctx, "SELECT count(*) FROM river_job WHERE "+historyFilter, kinds).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("count runs: %w", err)
 	}
-	rows, err := s.pool.Query(ctx, "SELECT id FROM river_job WHERE kind = ANY($1) ORDER BY id DESC OFFSET $2 LIMIT $3", kinds, skip, take)
+	rows, err := s.pool.Query(ctx, "SELECT id FROM river_job WHERE "+historyFilter+" ORDER BY scheduled_at DESC, id DESC OFFSET $2 LIMIT $3", kinds, skip, take)
 	if err != nil {
 		return nil, 0, fmt.Errorf("list runs: %w", err)
 	}
@@ -233,9 +239,15 @@ func (s *DefaultJobService) Runs(ctx context.Context, job string, skip, take int
 	if err != nil {
 		return nil, 0, err
 	}
-	out := make([]JobRun, 0, len(result.Jobs))
+	byID := make(map[int64]*rivertype.JobRow, len(result.Jobs))
 	for _, row := range result.Jobs {
-		out = append(out, toJobRun(row, settings))
+		byID[row.ID] = row
+	}
+	out := make([]JobRun, 0, len(ids))
+	for _, id := range ids {
+		if row, ok := byID[id]; ok {
+			out = append(out, toJobRun(row, settings))
+		}
 	}
 	return out, total, nil
 }
@@ -249,7 +261,7 @@ func (s *DefaultJobService) Run(ctx context.Context, id int64) (JobRun, error) {
 	if err != nil {
 		return JobRun{}, fmt.Errorf("read run: %w", err)
 	}
-	if !s.known(row.Kind) {
+	if !slices.Contains(runKinds, row.Kind) {
 		return JobRun{}, ErrNotFound
 	}
 	settings, err := s.settings.Settings(ctx)
@@ -265,7 +277,17 @@ func toJobRun(row *rivertype.JobRow, settings Settings) JobRun {
 	result := JobResultFromMetadata(row.Metadata)
 	run := JobRun{
 		ID: row.ID, Job: row.Kind, Name: result.Name, Trigger: args.Trigger, RequestedBy: args.RequestedBy,
-		Attempt: row.Attempt, CreatedAt: row.CreatedAt.UTC(), RetentionDays: result.RetentionDays, Removed: result.Removed,
+		Attempt: row.Attempt, CreatedAt: row.CreatedAt.UTC(), ScheduledAt: row.ScheduledAt.UTC(),
+		RetentionDays: result.RetentionDays, Removed: result.Removed,
+	}
+	if row.Kind == JobVaultExpiry {
+		// Always started by its schedule: the vault's expiry.
+		var expiry VaultExpiryArgs
+		_ = json.Unmarshal(row.EncodedArgs, &expiry)
+		run.Trigger = TriggerSchedule
+		if run.Name == "" {
+			run.Name = VaultExpiryRunName(expiry.VaultRowID)
+		}
 	}
 	if run.Name == "" {
 		days := result.RetentionDays

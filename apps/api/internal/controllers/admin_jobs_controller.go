@@ -38,6 +38,7 @@ type JobRunPayload struct {
 	Status        string           `json:"status"`
 	Attempt       int              `json:"attempt"`
 	CreatedAt     string           `json:"createdAt"`
+	ScheduledAt   string           `json:"scheduledAt"`
 	StartedAt     *string          `json:"startedAt"`
 	FinishedAt    *string          `json:"finishedAt"`
 	RetentionDays *int64           `json:"retentionDays"`
@@ -90,7 +91,8 @@ func toJobRunPayload(r services.JobRun) JobRunPayload {
 	return JobRunPayload{
 		ID: r.ID, Job: r.Job, Name: r.Name, Trigger: r.Trigger, RequestedBy: optionalString(r.RequestedBy),
 		Status: r.Status, Attempt: r.Attempt, CreatedAt: r.CreatedAt.UTC().Format(time.RFC3339Nano),
-		StartedAt: formatPreciseTime(r.StartedAt), FinishedAt: formatPreciseTime(r.FinishedAt),
+		ScheduledAt: r.ScheduledAt.UTC().Format(time.RFC3339Nano),
+		StartedAt:   formatPreciseTime(r.StartedAt), FinishedAt: formatPreciseTime(r.FinishedAt),
 		RetentionDays: optionalDays(r.RetentionDays), Removed: removed, Error: optionalString(r.Error),
 	}
 }
@@ -180,7 +182,7 @@ func (c *AdminJobsController) Runs(w http.ResponseWriter, r *http.Request) {
 	take = min(take, maxPageSize)
 	runs, total, err := c.jobs.Runs(r.Context(), query.Get("job"), skip, take)
 	if errors.Is(err, services.ErrNotFound) {
-		httpx.Failure(w, http.StatusBadRequest, httpx.CodeValidationError, "job must be vault-retention or account-retention.")
+		httpx.Failure(w, http.StatusBadRequest, httpx.CodeValidationError, "job must be vault-retention, account-retention or vault-expiry.")
 		return
 	}
 	if err != nil {

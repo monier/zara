@@ -81,6 +81,7 @@ const finished: JobRun = {
   status: "succeeded",
   attempt: 1,
   createdAt: "2026-11-29T10:00:00Z",
+  scheduledAt: "2026-11-29T10:00:00Z",
   startedAt: "2026-11-29T10:00:00Z",
   finishedAt: "2026-11-29T10:00:00.2Z",
   retentionDays: null,
@@ -91,10 +92,10 @@ const finished: JobRun = {
 const jobs: JobDefinition[] = [
   {
     key: "vault-retention",
-    schedule: "every-minute",
+    schedule: "hourly",
     enabled: true,
     pausedAt: null,
-    nextRunAt: "2026-11-29T10:01:00Z",
+    nextRunAt: "2026-11-29T11:00:00Z",
     lastRun: finished,
     activeRun: null,
     retentionDays: null,
@@ -384,7 +385,7 @@ describe("JobsPage", () => {
     const cards = await screen.findAllByTestId("job-card");
     expect(cards).toHaveLength(2);
     expect(within(cards[0]).getByRole("heading", { name: "Vault retention" })).toBeInTheDocument();
-    expect(within(cards[0]).getByText("Every minute")).toBeInTheDocument();
+    expect(within(cards[0]).getByText("Every hour")).toBeInTheDocument();
     expect(within(cards[1]).getByTestId("next-run")).toHaveTextContent("paused");
     expect(within(cards[1]).getByText(/not signed in for 90 days/)).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "Enable Account retention" })).not.toBeChecked();

@@ -13,12 +13,17 @@ import (
 const (
 	JobVaultRetention   = "vault-retention"
 	JobAccountRetention = "account-retention"
-	// JobQueue is the River queue both jobs run on.
+	// JobQueue is the River queue the retention jobs and the per-vault expiry jobs run on.
 	JobQueue = "retention"
 )
 
-// JobKeys lists the jobs in the order the administration shows them.
+// JobKeys lists the jobs in the order the administration shows them (each with its schedule,
+// pause switch and Run now). The per-vault expiry job (JobVaultExpiry) is not one of them: it has
+// no schedule of its own, but its runs appear in the history (runKinds).
 var JobKeys = []string{JobVaultRetention, JobAccountRetention}
+
+// runKinds are the River kinds whose runs the administration lists and reads.
+var runKinds = []string{JobVaultRetention, JobAccountRetention, JobVaultExpiry}
 
 // What started a run.
 const (
@@ -28,7 +33,7 @@ const (
 
 // Schedule codes, mapped to words by the web app.
 const (
-	ScheduleEveryMinute  = "every-minute"
+	ScheduleHourly       = "hourly"
 	ScheduleDaily0300UTC = "daily-03:00-utc"
 )
 
@@ -107,9 +112,11 @@ type JobRun struct {
 	// RequestedBy is the administrator's account id for a manual run.
 	RequestedBy string
 	// Status is queued, running, retrying, succeeded, skipped, failed or cancelled.
-	Status        string
-	Attempt       int
-	CreatedAt     time.Time
+	Status    string
+	Attempt   int
+	CreatedAt time.Time
+	// ScheduledAt is when the run is or was due (a vault expiry run: the vault's expiry).
+	ScheduledAt   time.Time
 	StartedAt     *time.Time
 	FinishedAt    *time.Time
 	RetentionDays int64
@@ -148,8 +155,9 @@ type JobService interface {
 	SetEnabled(ctx context.Context, actor pgtype.UUID, job string, enabled bool) (JobDefinition, error)
 	// RunNow queues a run, or returns the one already waiting or running.
 	RunNow(ctx context.Context, actor pgtype.UUID, job, correlationID string) (RunNowOutputs, error)
-	// Runs lists runs, newest first, of one job ("" = both).
+	// Runs lists runs, most recently due first, of one job ("" = all, vault expiry runs included
+	// once due — a vault's expiry job waiting for its time is not history yet).
 	Runs(ctx context.Context, job string, skip, take int) ([]JobRun, int, error)
-	// Run reads one run; ErrNotFound when it is not a retention run.
+	// Run reads one run (a vault expiry run too, even still waiting); ErrNotFound for another kind.
 	Run(ctx context.Context, id int64) (JobRun, error)
 }

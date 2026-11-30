@@ -11,6 +11,7 @@ const run = (overrides: Partial<JobRun>): JobRun => ({
   status: "succeeded",
   attempt: 1,
   createdAt: "2026-11-29T10:00:00Z",
+  scheduledAt: "2026-11-29T10:00:00Z",
   startedAt: "2026-11-29T10:00:00Z",
   finishedAt: "2026-11-29T10:00:01.3Z",
   retentionDays: null,
@@ -31,6 +32,13 @@ describe("jobs formatting", () => {
       removedSummary(run({ job: "account-retention", removed: { accounts: 1, vaults: 2 } })),
     ).toBe("2 vaults, 1 account, 0 stale registrations");
     expect(removedSummary(run({ status: "queued" }))).toBe("—");
+  });
+
+  it("names the one vault a vault expiry run removed, or none when it found nothing to do", () => {
+    const expiry = { job: "vault-expiry" as const, name: "Vault expiry — delete vault 1a2b3c4d" };
+    expect(removedSummary(run({ ...expiry, removed: { vaults: 1 } }))).toBe("1 vault");
+    expect(removedSummary(run({ ...expiry, removed: {} }))).toBe("0 vaults");
+    expect(removedSummary(run({ ...expiry, status: "skipped" }))).toBe("—");
   });
 
   it("formats durations and activity", () => {

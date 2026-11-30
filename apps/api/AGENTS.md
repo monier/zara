@@ -12,7 +12,7 @@ The root `AGENTS.md` applies in full. This file adds only what is specific to th
   `internal/framework` (config, logging, httpx, database, jobs). No `repositories` layer: services
   will use the `sqlc`-generated queries directly.
 - Stack: `net/http` + `chi`, `pgx` + `sqlc`, `goose` (embedded SQL migrations), `log/slog` (JSON on
-  stdout), `River` (PostgreSQL-backed jobs: the two retention jobs).
+  stdout), `River` (PostgreSQL-backed jobs: the two retention jobs and one expiry job per vault).
 - Every response carries the plan section 11 headers (`internal/framework/httpx/security_headers.go`);
   API responses add `Cache-Control: no-store`.
 
@@ -138,7 +138,7 @@ Read once in `internal/framework/config`. Secrets go through `SecretProvider`
   queue `retention` (2 workers), `JobTimeout` 10 min, `RescueStuckJobsAfter` 15 min, finished runs
   kept 7 days (failed 30). The client starts in `cmd/api/main.go` once `Migrator.Done()` (River's
   tables exist) and is stopped with `StopAndCancel` at shutdown. The elected leader alone inserts
-  scheduled runs (`services.DefaultJobSchedules`: `EveryMinute`, `DailyAt{3}`, aligned so any
+  scheduled runs (`services.DefaultJobSchedules`: `Hourly` (vault retention, the safety net), `DailyAt{3}`, aligned so any
   instance computes the next run).
 - Entry layer: `controllers/retention_jobs.go` (`VaultRetentionWorker`, `AccountRetentionWorker`):
   restores the correlation id (`httpx.WithCorrelationID`), logs start / completion / failure (the
@@ -158,9 +158,32 @@ Read once in `internal/framework/config`. Secrets go through `SecretProvider`
   waited — Go test). Constants: `StaleUploadAge` 24 h, `StagingFileAge` 24 h, attempts and idle
   viewers 48 h, viewer streams 10 min, rate events 2 × the longest rate window.
 - Pause: `job_schedules.paused_at`, read by the periodic constructor (no insertion) and again by
-  the service for `trigger = schedule` (records `skipped`). Permission: `Global-ReadWrite` through
+  the service for `trigger = schedule` (records `skipped`). The vault retention switch also
+  pauses per-vault expiry runs (one control for vault deletion). Permission: `Global-ReadWrite` through
   the `/admin` sub-router (deviation D-5). The vault job also sweeps expired `oidc_states`
   (`oidcStates`); SSO sign-ins set `last_sign_in_at` like password sign-ins.
+
+## Per-vault expiry job
+
+- Plan section 9.2. `services.JobVaultExpiry` (`vault-expiry`), args `services.VaultExpiryArgs{vaultRowId}`
+  — the row id only (never the vault ID, tag or name), tagged `river:"unique"`: unique by args
+  over the non-terminal states, so at most one job per vault. Queue `retention`.
+- Planned through `services.VaultExpiryPlanner` (`RiverVaultExpiryPlanner`, given the River client
+  after it is built — `WithClient`) inside the caller's transaction (`inTxWith` hands the `pgx.Tx`):
+  `VaultService.Create` (with the insert), `Update` when `expires_at` changes (replace = `JobDeleteManyTx`
+  of the pending job, then `InsertTx`), and `Cancel` wherever vaults are deleted — `VaultService.Delete`,
+  `deleteVaultsOfOwner` (account delete, reset, account job), the sweep's `deleteExpiredVaults`.
+  Services get it with `WithExpiry`; without one (tests) nothing is planned.
+- Worker `controllers.VaultExpiryWorker` → `RetentionService.ExpireVault` (`services.VaultExpiryService`):
+  pause switch of `vault-retention` → `skipped`; lock the vault (`LockVaultForExpiry`); gone → no-op
+  (`outcome: gone`); not due → `NotDueFor`, the worker returns `river.JobSnooze` (the race where the
+  job was running when the expiry moved later); due → `DeleteExpiredVault` + `vault.gone`, chunks after
+  the commit. Name `services.VaultExpiryRunName` (`Vault expiry — delete vault <8 chars of row id>`).
+- `services.BackfillVaultExpiry` runs once per instance after River starts (`cmd/api/main.go`):
+  `InsertMany` for every vault; River's unique key skips those that have a job — idempotent.
+- Administration: not a definition (no card, no Run now); `JobService.Runs` lists its runs once due
+  (`historyFilter` hides the `scheduled` ones), ordered by `scheduled_at`; `Run(id)` reads any.
+  Payload adds `scheduledAt`.
 
 ## Single sign-on
 
@@ -225,7 +248,9 @@ Read once in `internal/framework/config`. Secrets go through `SecretProvider`
 - Controllers are tested with fake services (`controllers/fakes_test.go`, `routerWith` in
   `router_test.go`), except `controllers/retention_jobs_db_test.go`: the real workers on two River
   clients over one schema (Run now from two instances, one run per tick, pause, a run cut by a
-  stopping instance finished by the other); services against the real database — the live fan-out with two `EventHub`s on
+  stopping instance finished by the other), and `controllers/vault_expiry_db_test.go` (per-vault
+  expiry: planned with the vault, replaced on change, snooze when early, deletion, cancel on
+  delete, two instances, pause, backfill, hourly schedule); services against the real database — the live fan-out with two `EventHub`s on
   one schema (two instances).
 
 ## Statelessness

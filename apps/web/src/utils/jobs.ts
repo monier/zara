@@ -6,6 +6,7 @@ import { strings } from "../strings";
 const PRIMARY: Record<string, (keyof RemovedCounts)[]> = {
   "vault-retention": ["vaults", "uploads"],
   "account-retention": ["accounts", "registrations"],
+  "vault-expiry": ["vaults"],
 };
 
 const ORDER: (keyof RemovedCounts)[] = [

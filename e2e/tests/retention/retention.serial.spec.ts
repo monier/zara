@@ -21,6 +21,8 @@ import {
   JobsApi,
   accountExists,
   expireVault,
+  expiryJobs,
+  waitExpiryJobDone,
   insertScheduledTick,
   insertStrandedRun,
   setInactiveFor,
@@ -320,6 +322,7 @@ test.describe("Retention — the jobs and their administration @ui @api", () => 
         expect((await peer.definition("vault-retention")).enabled).toBe(false);
         expect((await peer.definition("vault-retention")).nextRunAt).toBeNull();
         await jobs.waitIdle("vault-retention");
+        await jobs.sweepLeftovers();
         await snap("vault-job-paused");
       });
 
@@ -531,6 +534,69 @@ test.describe("Retention — the jobs and their administration @ui @api", () => 
         await expect(page.getByTestId("run-detail-removed")).toContainText("0 accounts");
         await expectAccessible(page);
         await snap("run-page");
+      });
+    } finally {
+      await jobs.setEnabled("vault-retention", true);
+    }
+  });
+
+  test("15 The vault retention card shows the hourly sweep; pausing it also pauses deletion at expiry, and the sweep still takes the vault", async ({
+    page,
+    browser,
+    newApi,
+    snap,
+  }) => {
+    test.setTimeout(120_000);
+    const admin = await adminApi(browser, await newApi());
+    const jobs = new JobsApi(admin);
+    const jobsPage = new JobsPage(page);
+    await signInAsAdmin(page);
+    await jobsPage.open();
+    const card = jobsPage.card("Vault retention");
+    await test.step("The card says every hour, the next run is at a full hour, and explains the deletion at expiry", async () => {
+      await expect(card).toContainText("Every hour");
+      await expect(card).toContainText("Deletes each vault the moment it expires");
+      const next = (await jobs.definition("vault-retention")).nextRunAt ?? "";
+      expect(new Date(next).getUTCMinutes()).toBe(0);
+      expect(new Date(next).getUTCSeconds()).toBe(0);
+      expect(Date.parse(next) - Date.now()).toBeLessThanOrEqual(3600_000);
+      await snap("hourly-card");
+    });
+
+    const owner = await apiOwner(browser, newApi, admin);
+    const vault = await owner.createVault();
+    try {
+      await test.step("Paused: the vault's own job comes at its expiry and does nothing", async () => {
+        await jobsPage.toggle("Vault retention").click();
+        await expect(jobsPage.toggle("Vault retention")).not.toBeChecked();
+        await jobs.waitIdle("vault-retention");
+        await jobs.sweepLeftovers();
+        const response = await owner.call("PUT", `/api/v1/vaults/${vault.id}`, {
+          encName: vault.encName,
+          expiresAt: new Date(Date.now() + 5_000).toISOString(),
+        });
+        expect(response.status(), await response.text()).toBe(200);
+        const id = await waitExpiryJobDone(vault.id);
+        const run = await jobs.waitRun(id, "skipped");
+        expect(run.trigger).toBe("schedule");
+        expect(await vaultRowExists(vault.id), "kept while paused").toBe(true);
+        expect(
+          (await owner.call("GET", `/api/v1/vaults/${vault.id}`)).status(),
+          "but unreachable",
+        ).toBe(404);
+        await jobsPage.open();
+        await expect(jobsPage.run(id)).toContainText(
+          `Vault expiry — delete vault ${vault.id.slice(0, 8)}`,
+        );
+        await expect(jobsPage.run(id).getByTestId("run-status")).toHaveText("Skipped (paused)");
+        await snap("expiry-run-skipped");
+      });
+
+      await test.step("The sweep (Run now, before resuming so no hourly tick competes) removes it", async () => {
+        const run = await jobs.runToEnd("vault-retention");
+        expect(run.removed.vaults, "the one vault its own job left while paused").toBe(1);
+        expect(await vaultRowExists(vault.id)).toBe(false);
+        expect(await expiryJobs(vault.id), "no job waits for a deleted vault").toHaveLength(1);
       });
     } finally {
       await jobs.setEnabled("vault-retention", true);

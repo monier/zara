@@ -55,12 +55,17 @@ The runner's `stacks/e2e.md` applies in full; this file adds the repository's sp
   account must be opened in the browser; `apiRegistration()` (random key material) only for
   server-side behaviour.
 - **Jobs helper.** `helpers/jobs.ts`: `JobsApi` (definitions, pause/resume, `runNow`, `waitRun`,
-  `waitIdle`, `runToEnd`, `withVaultJobPaused` — scenarios that count what a run removed pause the
-  vault job's schedule so no scheduled run takes their rows), time moved by stored timestamps only
+  `waitIdle`, `runToEnd`, `sweepLeftovers`, `withVaultJobPaused` — scenarios that count what a run
+  removed pause the vault job's schedule so no scheduled run takes their rows, and sweep first: the
+  sweep is hourly, so expired vaults other slices leave behind would otherwise be counted), time moved by stored timestamps only
   (`expireVault`, `shiftVaultBack`, `setInactiveFor`), and two River rows written as River would:
   `insertScheduledTick` (what the leader inserts at a tick, to show a paused job does nothing on
   schedule) and `insertStrandedRun` (a run left "running" by a dead instance, which the leader's
-  rescuer hands to a live one within about 30 s). `pages/JobsPage.ts`. The `api-race` instance has
+  rescuer hands to a live one within about 30 s). Per-vault expiry jobs: `expiryJobs` (a vault's
+  `river_job` rows), `storedExpiry`, `waitExpiryJobDone`, and two ways to make a vault's own job
+  run without waiting hours — set its expiry a few seconds ahead through the API (the real path:
+  the job is re-planned at that time), or `makeExpiryDue` (the vault expired a second ago and its
+  waiting job scheduled at that stored time). No production hook. `pages/JobsPage.ts`. The `api-race` instance has
   its own `BLOB_DIR` (`/data/blobs/race`) so its orphan sweep never sees the main schema's chunks.
 - **Single sign-on helper.** `helpers/sso.ts`: the dev-only OIDC simulator is reached at
   `E2E_SIMULATOR_URL` (`http://oidc-simulator:8080`, also the provider's issuer — the e2e browser
@@ -81,8 +86,8 @@ The runner's `stacks/e2e.md` applies in full; this file adds the repository's sp
   spec files (`Foundation`: 01–04 `@ui`, 05–08 `@api`; `Accounts`: 01–07 `@ui`, 08–10 `@api`;
   `Administration`: 01–08 `@ui`, 09–10 `@api`, 11–13 `instance-wide`; `Vaults`: 01–07 `@ui`,
   08–14 `@api`, 15 `instance-wide`; `Sharing`: 01–13 `@ui`, 14–19 `@api`, 20–21 `instance-wide`;
-  `Files`: 01–07 and 14 `@ui`, 08–12 `@api`, 13 `instance-wide`; `Retention`: 01 `@ui`, 02–03
-  `@api`, 04–11 `instance-wide`; `Single sign-on`: 01–03 and 09 `@ui`, 04–08 `@api`). The
+  `Files`: 01–07 and 14 `@ui`, 08–12 `@api`, 13 `instance-wide`; `Retention`: 01 and 14 `@ui`, 02–03
+  and 12–13 `@api`, 04–11 and 15 `instance-wide`; `Single sign-on`: 01–03 and 09 `@ui`, 04–08 `@api`). The
   artifact-storage contract sits under
   `Operations` › `Test artifacts`.
 - **Fixtures.** `fixtures/test.ts`: `snap` (step screenshot into the run folder), `api` / `newApi`

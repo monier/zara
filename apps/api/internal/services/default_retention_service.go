@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
 
 	"zara/api/internal/db"
 	"zara/api/internal/framework/blobs"
@@ -19,9 +20,11 @@ const retentionActor = "system:retention"
 
 // DefaultRetentionService implements RetentionService over PostgreSQL and the chunk store.
 type DefaultRetentionService struct {
-	pool      *pgxpool.Pool
-	settings  SettingsService
-	blobs     blobs.Store
+	pool     *pgxpool.Pool
+	settings SettingsService
+	blobs    blobs.Store
+	// expiry removes the pending expiry jobs of the vaults the sweeps delete (nil: none).
+	expiry    VaultExpiryPlanner
 	logger    *slog.Logger
 	batchSize int32
 }
@@ -35,6 +38,12 @@ func NewRetentionService(pool *pgxpool.Pool, settings SettingsService, store blo
 // run between two of them).
 func (s *DefaultRetentionService) WithBatchSize(n int32) *DefaultRetentionService {
 	s.batchSize = n
+	return s
+}
+
+// WithExpiry sets the planner whose pending per-vault expiry jobs the sweeps remove with their vaults.
+func (s *DefaultRetentionService) WithExpiry(planner VaultExpiryPlanner) *DefaultRetentionService {
+	s.expiry = planner
 	return s
 }
 
@@ -123,7 +132,7 @@ func (s *DefaultRetentionService) deleteExpiredVaults(ctx context.Context, add f
 			return err
 		}
 		var ids []pgtype.UUID
-		err := inTx(ctx, s.pool, func(q *db.Queries) error {
+		err := inTxWith(ctx, s.pool, func(tx pgx.Tx, q *db.Queries) error {
 			rows, err := q.DeleteExpiredVaults(ctx, s.batchSize)
 			if err != nil {
 				return fmt.Errorf("delete expired vaults: %w", err)
@@ -134,7 +143,7 @@ func (s *DefaultRetentionService) deleteExpiredVaults(ctx context.Context, add f
 				}
 				ids = append(ids, row.ID)
 			}
-			return nil
+			return cancelExpiry(ctx, s.expiry, tx, ids)
 		})
 		if err != nil {
 			return err
@@ -302,7 +311,7 @@ func (s *DefaultRetentionService) purgeAccounts(ctx context.Context, days int32,
 			}
 			var vaults []pgtype.UUID
 			status := ""
-			err := inTx(ctx, s.pool, func(q *db.Queries) error {
+			err := inTxWith(ctx, s.pool, func(tx pgx.Tx, q *db.Queries) error {
 				if _, err := q.GetUserByIDForUpdate(ctx, id); errors.Is(err, pgx.ErrNoRows) {
 					return nil // deleted meanwhile
 				} else if err != nil {
@@ -315,7 +324,7 @@ func (s *DefaultRetentionService) purgeAccounts(ctx context.Context, days int32,
 				if err != nil {
 					return fmt.Errorf("check account: %w", err)
 				}
-				if vaults, err = deleteVaultsOfOwner(ctx, q, id); err != nil {
+				if vaults, err = deleteVaultsOfOwner(ctx, tx, q, s.expiry, id); err != nil {
 					return err
 				}
 				if err := q.DeleteUser(ctx, id); err != nil {
@@ -343,5 +352,97 @@ func (s *DefaultRetentionService) purgeAccounts(ctx context.Context, days int32,
 		if len(candidates) < int(s.batchSize) || removed == 0 {
 			return nil
 		}
+	}
+}
+
+// ExpireVault implements VaultExpiryService: the vault retention job's delete for one vault, the
+// moment it expires. The decision is taken on the locked row with the database clock, so a job
+// that runs early, late or after the expiry moved never deletes a vault that is not due.
+func (s *DefaultRetentionService) ExpireVault(ctx context.Context, in VaultExpiryRun) (VaultExpiryOutputs, error) {
+	result := in.Previous.clone()
+	result.Name = VaultExpiryRunName(uuidString(in.VaultID))
+	result.Skipped, result.Outcome = "", ""
+	out := VaultExpiryOutputs{Result: result}
+
+	// One switch for vault deletion: a paused vault retention job pauses per-vault expiry too.
+	// Request-time checks keep an expired vault unreachable meanwhile; the hourly sweep removes it
+	// once the job is resumed.
+	paused, err := jobPaused(ctx, db.New(s.pool), JobVaultRetention)
+	if err != nil {
+		return out, err
+	}
+	if paused {
+		out.Result.Skipped = SkippedPaused
+		return out, nil
+	}
+
+	deleted := false
+	err = inTxWith(ctx, s.pool, func(tx pgx.Tx, q *db.Queries) error {
+		locked, err := q.LockVaultForExpiry(ctx, in.VaultID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			out.Result.Outcome = ExpiryGone // deleted from the UI, with its account, or by the sweep
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("lock vault: %w", err)
+		}
+		if locked.ExpiresAt.Time.After(locked.DbNow.Time) {
+			out.Result.Outcome = ExpiryNotDue
+			out.NotDueFor = locked.ExpiresAt.Time.Sub(locked.DbNow.Time)
+			return nil
+		}
+		row, err := q.DeleteExpiredVault(ctx, in.VaultID)
+		if err != nil {
+			return fmt.Errorf("delete expired vault: %w", err)
+		}
+		deleted = true
+		out.Result.Outcome = ExpiryDeleted
+		return notifyVault(ctx, q, row.ID, row.Seq+1, EventVaultGone, pgtype.UUID{})
+	})
+	if err != nil {
+		return out, err
+	}
+	if deleted {
+		removeBlobs(ctx, s.blobs, s.logger, []pgtype.UUID{in.VaultID}, pgtype.UUID{}, pgtype.UUID{})
+		s.logger.DebugContext(ctx, "expired vault deleted by its expiry job", slog.String("vaultId", uuidString(in.VaultID)))
+		out.Result.Removed[RemovedVaults]++
+	}
+	return out, nil
+}
+
+// BackfillVaultExpiry gives every vault that has no expiry job one, due at its expiry (vaults
+// created before per-vault jobs existed). It is idempotent and safe on several instances at once:
+// River's unique key (the vault's row id) skips a vault that already has a waiting, scheduled or
+// running job. A vault already past its expiry gets a job due at once.
+func BackfillVaultExpiry(ctx context.Context, pool *pgxpool.Pool, client *river.Client[pgx.Tx]) (int, error) {
+	const batch = 500
+	after := pgtype.UUID{Valid: true}
+	inserted := 0
+	for {
+		rows, err := db.New(pool).ListVaultExpiries(ctx, db.ListVaultExpiriesParams{After: after, BatchSize: batch})
+		if err != nil {
+			return inserted, fmt.Errorf("list vaults: %w", err)
+		}
+		if len(rows) == 0 {
+			return inserted, nil
+		}
+		params := make([]river.InsertManyParams, 0, len(rows))
+		for _, r := range rows {
+			opts := vaultExpiryInsertOpts(r.ExpiresAt.Time)
+			params = append(params, river.InsertManyParams{Args: VaultExpiryArgs{VaultRowID: uuidString(r.ID)}, InsertOpts: &opts})
+		}
+		results, err := client.InsertMany(ctx, params)
+		if err != nil {
+			return inserted, fmt.Errorf("plan vault expiry: %w", err)
+		}
+		for _, r := range results {
+			if !r.UniqueSkippedAsDuplicate {
+				inserted++
+			}
+		}
+		if len(rows) < batch {
+			return inserted, nil
+		}
+		after = rows[len(rows)-1].ID
 	}
 }

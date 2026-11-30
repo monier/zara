@@ -82,6 +82,9 @@ export default function JobRunPage({
             </Row>
             <Row label={strings.jobs.detail.attempt}>{run.attempt}</Row>
             <Row label={strings.jobs.detail.queued}>{when(run.createdAt)}</Row>
+            {run.job === "vault-expiry" && (
+              <Row label={strings.jobs.detail.due}>{when(run.scheduledAt)}</Row>
+            )}
             <Row label={strings.jobs.detail.started}>{when(run.startedAt)}</Row>
             <Row label={strings.jobs.detail.finished}>{when(run.finishedAt)}</Row>
             <Row label={strings.jobs.detail.removed}>

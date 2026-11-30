@@ -55,10 +55,12 @@ const SkippedPaused = "paused"
 // committed step and carried into the next attempt, so a run cut by a restart and retried reports
 // the total of all its attempts.
 type JobResult struct {
-	Name          string           `json:"name"`
-	RetentionDays int64            `json:"retentionDays,omitempty"`
-	Skipped       string           `json:"skipped,omitempty"`
-	Removed       map[string]int64 `json:"removed"`
+	Name          string `json:"name"`
+	RetentionDays int64  `json:"retentionDays,omitempty"`
+	Skipped       string `json:"skipped,omitempty"`
+	// Outcome is what a vault expiry run found: ExpiryDeleted, ExpiryGone or ExpiryNotDue.
+	Outcome string           `json:"outcome,omitempty"`
+	Removed map[string]int64 `json:"removed"`
 }
 
 // JobResultFromMetadata reads the result recorded on a River row's metadata (zero when none).

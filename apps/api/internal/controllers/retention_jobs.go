@@ -2,10 +2,12 @@ package controllers
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
@@ -52,11 +54,55 @@ func (w *AccountRetentionWorker) Timeout(*river.Job[services.AccountRetentionArg
 	return services.RetentionJobTimeout
 }
 
-// NewRetentionWorkers registers both workers.
-func NewRetentionWorkers(retention services.RetentionService, logger *slog.Logger) *river.Workers {
+// VaultExpiryWorker runs one vault's expiry job, due at the vault's expiry (plan section 9.2). Its
+// only argument is the vault's row id. A vault not yet due (its expiry moved later while the job
+// was already running) makes it snooze until then: River puts the same run back, scheduled.
+type VaultExpiryWorker struct {
+	river.WorkerDefaults[services.VaultExpiryArgs]
+	expiry services.VaultExpiryService
+	logger *slog.Logger
+}
+
+// Work implements river.Worker.
+func (w *VaultExpiryWorker) Work(ctx context.Context, job *river.Job[services.VaultExpiryArgs]) error {
+	logger := w.logger.With(
+		slog.Int64("jobId", job.ID), slog.String("job", job.Kind), slog.Int("attempt", job.Attempt),
+		slog.String("trigger", services.TriggerSchedule), slog.String("vaultId", job.Args.VaultRowID),
+	)
+	var vaultID pgtype.UUID
+	if err := vaultID.Scan(job.Args.VaultRowID); err != nil || !vaultID.Valid {
+		logger.ErrorContext(ctx, "job failed", slog.String("error", "invalid vault row id"))
+		return river.JobCancel(errors.New("invalid vault row id"))
+	}
+	logger.InfoContext(ctx, "job started")
+	out, err := w.expiry.ExpireVault(ctx, services.VaultExpiryRun{VaultID: vaultID, Previous: services.JobResultFromMetadata(job.Metadata)})
+	if recordErr := river.RecordOutput(ctx, out.Result); recordErr != nil {
+		logger.WarnContext(ctx, "job result not recorded", slog.String("error", recordErr.Error()))
+	}
+	if err != nil {
+		logger.ErrorContext(ctx, "job failed", slog.String("name", out.Result.Name), slog.String("error", err.Error()))
+		return err
+	}
+	if out.NotDueFor > 0 {
+		logger.InfoContext(ctx, "job snoozed until the vault's expiry", slog.String("name", out.Result.Name), slog.Duration("notDueFor", out.NotDueFor))
+		return river.JobSnooze(out.NotDueFor)
+	}
+	logger.InfoContext(ctx, "job completed", slog.String("name", out.Result.Name), slog.String("outcome", out.Result.Outcome),
+		slog.Any("removed", out.Result.Removed), slog.String("skipped", out.Result.Skipped))
+	return nil
+}
+
+// Timeout implements river.Worker.
+func (w *VaultExpiryWorker) Timeout(*river.Job[services.VaultExpiryArgs]) time.Duration {
+	return services.RetentionJobTimeout
+}
+
+// NewRetentionWorkers registers the two retention workers and the per-vault expiry worker.
+func NewRetentionWorkers(retention services.RetentionService, expiry services.VaultExpiryService, logger *slog.Logger) *river.Workers {
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &VaultRetentionWorker{retention: retention, logger: logger})
 	river.AddWorker(workers, &AccountRetentionWorker{retention: retention, logger: logger})
+	river.AddWorker(workers, &VaultExpiryWorker{expiry: expiry, logger: logger})
 	return workers
 }
 

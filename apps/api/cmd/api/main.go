@@ -102,10 +102,13 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, migrator 
 	files := services.NewFileService(pool, settings, blobStore, logger)
 
 	// Retention jobs (plan section 9.2): River workers and periodic jobs, durable in PostgreSQL.
-	// Every instance works runs; the elected leader alone inserts the scheduled ones.
+	// Every instance works runs; the elected leader alone inserts the scheduled ones. Each vault
+	// also has its own expiry job, planned in the transaction that creates or changes the vault.
+	expiryPlanner := services.NewVaultExpiryPlanner()
+	retention := services.NewRetentionService(pool, settings, blobStore, logger).WithExpiry(expiryPlanner)
 	jobService := services.NewJobService(pool, settings, services.DefaultJobSchedules, logger)
 	jobClient, err := jobs.NewClient(pool, cfg.DBSchema, logger, jobs.Options{
-		Workers:      controllers.NewRetentionWorkers(services.NewRetentionService(pool, settings, blobStore, logger), logger),
+		Workers:      controllers.NewRetentionWorkers(retention, retention, logger),
 		PeriodicJobs: jobService.PeriodicJobs(),
 		Queues:       map[string]int{services.JobQueue: 2},
 		JobTimeout:   services.RetentionJobTimeout,
@@ -116,7 +119,10 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, migrator 
 		return 1
 	}
 	jobService.WithClient(jobClient)
-	// River's tables come from the migrations: start working once they are applied.
+	expiryPlanner.WithClient(jobClient)
+	// River's tables come from the migrations: start working once they are applied. Then give
+	// every vault without an expiry job one (vaults created before per-vault jobs) — idempotent,
+	// and harmless when several instances do it at once.
 	go func() {
 		select {
 		case <-migrator.Done():
@@ -125,7 +131,14 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, migrator 
 		}
 		if err := jobClient.Start(ctx); err != nil {
 			logger.Error("jobs not started", slog.String("error", err.Error()))
+			return
 		}
+		inserted, err := services.BackfillVaultExpiry(ctx, pool, jobClient)
+		if err != nil {
+			logger.Error("vault expiry backfill failed", slog.String("error", err.Error()))
+			return
+		}
+		logger.Info("vault expiry backfill complete", slog.Int("planned", inserted))
 	}()
 
 	validator := validation.New()
@@ -168,10 +181,10 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, migrator 
 		SSO:                controllers.NewSSOController(sso, addresses, logger),
 		AdminOIDCProviders: controllers.NewAdminOIDCProvidersController(providers, sso.RedirectURI(), validator, logger),
 		Account:            controllers.NewAuthController(accounts, validator, addresses, logger),
-		AdminUsers:         controllers.NewAdminUsersController(services.NewUserAdminService(pool, logger).WithBlobs(blobStore), validator, logger),
+		AdminUsers:         controllers.NewAdminUsersController(services.NewUserAdminService(pool, logger).WithBlobs(blobStore).WithExpiry(expiryPlanner), validator, logger),
 		AdminSettings:      controllers.NewAdminSettingsController(settings, validator, logger),
 		AdminJobs:          controllers.NewAdminJobsController(jobService, validator, logger),
-		Vaults:             controllers.NewVaultsController(services.NewVaultService(pool, settings, logger).WithBlobs(blobStore), settings, hub, validator, logger).WithFiles(files),
+		Vaults:             controllers.NewVaultsController(services.NewVaultService(pool, settings, logger).WithBlobs(blobStore).WithExpiry(expiryPlanner), settings, hub, validator, logger).WithFiles(files),
 		Share:              controllers.NewShareController(shares, hub, hasher, addresses, validator, logger).WithFiles(files),
 		WebApp:             httpx.WebApp(cfg.WebDir),
 	})

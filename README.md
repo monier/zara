@@ -18,7 +18,8 @@ download. Everything is encrypted in the browser — the server stores and relay
 > files up to 2 GiB — encrypted in the browser in 4 MiB chunks, uploaded three at a time and
 > resumable after a reload, a browser restart or an API restart, visible to the viewer live and
 > downloadable as soon as they are complete, every chunk verified on the way down; retention —
-> expired vaults are deleted every minute (rows, chunks, and open pages told at once), accounts not
+> each vault is deleted the moment it expires by its own job, re-planned whenever its expiry
+> changes, with an hourly sweep as a safety net (rows, chunks, and open pages told at once), accounts not
 > signed in for 90 days (never a SuperAdmin) daily, with a Jobs page for SuperAdmins (schedule,
 > pause, Run now, run history); single sign-on — OpenID Connect providers managed in Settings, one
 > button each on the sign-in screen (authorisation code with PKCE, state and nonce kept in
