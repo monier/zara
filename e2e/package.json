@@ -1,7 +1,7 @@
 {
   "name": "zara-e2e",
   "private": true,
-  "version": "0.12.0",
+  "version": "0.13.0",
   "type": "module",
   "scripts": {
     "test": "playwright test",
@@ -22,5 +22,8 @@
   },
   "overrides": {
     "playwright-core": "1.65.0"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1184.0"
   }
 }

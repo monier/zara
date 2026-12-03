@@ -4,7 +4,7 @@
 set -eu
 ENV_FILE="${1:-.env}"
 
-for key in APP_SECRET; do
+for key in APP_SECRET S3_SECRET_ACCESS_KEY; do
   if grep -q "^${key}=$" "$ENV_FILE"; then
     value="$(head -c 32 /dev/urandom | base64 | tr -d '\n')"
     tmp="$(mktemp)"

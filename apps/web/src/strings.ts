@@ -250,8 +250,9 @@ export const strings = {
     removed: {
       vaults: (n: number) => `${n} vault${n === 1 ? "" : "s"}`,
       uploads: (n: number) => `${n} abandoned upload${n === 1 ? "" : "s"}`,
-      orphanFolders: (n: number) => `${n} orphan chunk folder${n === 1 ? "" : "s"}`,
-      stagingFiles: (n: number) => `${n} leftover chunk file${n === 1 ? "" : "s"}`,
+      orphanVaultChunks: (n: number) => `chunks of ${n} deleted vault${n === 1 ? "" : "s"}`,
+      orphanItemChunks: (n: number) => `chunks of ${n} deleted file${n === 1 ? "" : "s"}`,
+      stagingChunks: (n: number) => `${n} unfinished chunk upload${n === 1 ? "" : "s"}`,
       sessions: (n: number) => `${n} expired session${n === 1 ? "" : "s"}`,
       viewerSessions: (n: number) => `${n} expired viewer session${n === 1 ? "" : "s"}`,
       viewerAttempts: (n: number) => `${n} old password attempt${n === 1 ? "" : "s"}`,
@@ -485,6 +486,7 @@ export const strings = {
     UPLOAD_INCOMPLETE: "Some parts of the file have not arrived yet.",
     UPLOAD_FINISHED: "This file is uploaded already.",
     FILE_NOT_READY: "This file is still uploading.",
+    STORAGE_UNAVAILABLE: "File storage is unavailable right now. Try again in a moment.",
   } as Record<string, string>,
 
   /** Messages for limit errors; the API sends the limit in `data.limit` (plan section 9.1). */

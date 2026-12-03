@@ -73,8 +73,9 @@ export type RemovedCounts = Partial<
   Record<
     | "vaults"
     | "uploads"
-    | "orphanFolders"
-    | "stagingFiles"
+    | "orphanVaultChunks"
+    | "orphanItemChunks"
+    | "stagingChunks"
     | "sessions"
     | "viewerSessions"
     | "viewerAttempts"

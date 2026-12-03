@@ -313,6 +313,9 @@ func (c *VaultsController) decodeItem(w http.ResponseWriter, r *http.Request, ds
 
 // fail maps each typed service error to its envelope; anything else is an unexpected fault.
 func (c *VaultsController) fail(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, services.ErrStorageUnavailable) {
+		httpx.LogFailure(r.Context(), c.logger, slog.LevelWarn, "chunk storage unavailable", err)
+	}
 	if fileFailure(w, err) {
 		return
 	}

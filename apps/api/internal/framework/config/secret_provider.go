@@ -11,6 +11,9 @@ const (
 	AppSecret SecretKey = "APP_SECRET"
 	// DatabaseURL is the PostgreSQL connection URL.
 	DatabaseURL SecretKey = "DATABASE_URL"
+	// S3AccessKeyID and S3SecretAccessKey are the credentials of the file chunk bucket.
+	S3AccessKeyID     SecretKey = "S3_ACCESS_KEY_ID"
+	S3SecretAccessKey SecretKey = "S3_SECRET_ACCESS_KEY"
 )
 
 // SecretProvider resolves secrets. Application code is identical across environments; only the

@@ -47,6 +47,9 @@ var maskByKey = map[string]maskKind{
 	"secret":        maskSecretKind,
 	"clientsecret":  maskSecretKind,
 	"apikey":        maskSecretKind,
+	// The chunk storage's credentials (never logged; the net under that rule).
+	"secretaccesskey": maskSecretKind,
+	"accesskeyid":     maskSecretKind,
 
 	// Zara's zero-knowledge values.
 	"authkey":           maskSecretKind,

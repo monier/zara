@@ -12,8 +12,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -21,6 +19,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"zara/api/internal/framework/blobs/blobtest"
 )
 
 type retentionFixture struct {
@@ -86,9 +86,9 @@ func TestRetention_ExpiredVaultsGoWithTheirRowsChunksAndAVaultGone(t *testing.T)
 	assert.Equal(t, int64(1), out.Removed[RemovedVaults])
 	assert.Equal(t, 0, f.count(t, "SELECT count(*) FROM vaults WHERE id = $1", expired.ID))
 	assert.Equal(t, 0, f.count(t, "SELECT count(*) FROM vault_items WHERE vault_id = $1", expired.ID))
-	assert.NoDirExists(t, filepath.Join(f.store.Root(), expired.ID))
-	assert.NoFileExists(t, filepath.Join(f.store.Root(), expired.ID, uuidString(item), "0"))
-	assert.DirExists(t, filepath.Join(f.store.Root(), live.ID))
+	assert.Empty(t, f.chunkKeys(t, expired.ID))
+	assert.Empty(t, f.chunkKeys(t, expired.ID, uuidString(item)))
+	assert.NotEmpty(t, f.chunkKeys(t, live.ID))
 	assert.Equal(t, 1, f.count(t, "SELECT count(*) FROM vaults WHERE id = $1", live.ID))
 	receiveType(t, sub, EventVaultGone)
 
@@ -144,38 +144,54 @@ func TestRetention_UploadsUnfinishedFor24HoursGoAndActiveOnesStay(t *testing.T) 
 	assert.Equal(t, int64(1), out.Removed[RemovedUploads])
 	assert.Equal(t, 0, f.count(t, "SELECT count(*) FROM vault_items WHERE id = $1", stale))
 	assert.Equal(t, 2, f.count(t, "SELECT count(*) FROM vault_items WHERE id = ANY($1)", []pgtype.UUID{resumed, ready}))
-	assert.NoDirExists(t, filepath.Join(f.store.Root(), vault.ID, uuidString(stale)))
-	assert.DirExists(t, filepath.Join(f.store.Root(), vault.ID, uuidString(resumed)))
+	assert.Empty(t, f.chunkKeys(t, vault.ID, uuidString(stale)))
+	assert.NotEmpty(t, f.chunkKeys(t, vault.ID, uuidString(resumed)))
 	assert.Equal(t, before-staleBytes, f.vaultBytes(t, vault.ID), "the vault's stored total follows")
 	event := receiveType(t, sub, EventItemDeleted)
 	assert.Equal(t, uuidString(stale), event.ItemID)
 }
 
-func TestRetention_ChunkFoldersWithoutAVaultAndOldStagingFilesGo(t *testing.T) {
+func TestRetention_ChunksWithoutAVaultOrAnItemAndOldStagingObjectsGo(t *testing.T) {
 	f := newRetentionFixture(t)
+	ctx := context.Background()
 	vault := f.createVault(t, f.owner)
-	f.fileWithChunk(t, vault.ID)
+	kept := f.fileWithChunk(t, vault.ID)
 	orphan, err := newUUID()
 	require.NoError(t, err)
 	item, err := newUUID()
 	require.NoError(t, err)
-	staged, err := f.store.Stage(uuidString(orphan), uuidString(item), 0, readerOf(16), 16)
+	gone, err := newUUID()
 	require.NoError(t, err)
-	require.NoError(t, staged.Commit())
-	require.NoError(t, os.MkdirAll(filepath.Join(f.store.Root(), "not-a-vault"), 0o700))
-	leftover, err := os.CreateTemp(filepath.Join(f.store.Root(), vault.ID, listOne(t, filepath.Join(f.store.Root(), vault.ID))), ".staging-0-*")
+	// Chunks of a vault with no row, of an item with no row inside a live vault, an object that is
+	// not under a canonical id, and a staging object left behind.
+	staged, err := f.store.Stage(ctx, uuidString(orphan), uuidString(item), 0, readerOf(16), 16)
 	require.NoError(t, err)
-	require.NoError(t, leftover.Close())
-	past := time.Now().Add(-48 * time.Hour)
-	require.NoError(t, os.Chtimes(leftover.Name(), past, past))
+	require.NoError(t, staged.Commit(ctx))
+	f.store.Put(t, blobtest.ChunkKey(vault.ID, uuidString(gone), 0), make([]byte, 16))
+	f.store.Put(t, "chunks/not-a-vault/x/0", []byte{1})
+	leftover, err := f.store.Stage(ctx, vault.ID, uuidString(kept), 1, readerOf(16), 16)
+	require.NoError(t, err)
+	defer leftover.Discard()
+	// Object times have a one-second resolution: age the leftover past a shortened threshold.
+	time.Sleep(3 * time.Second)
+	f.retention.stagingAge = 2 * time.Second
+	fresh, err := f.store.Stage(ctx, vault.ID, uuidString(kept), 1, readerOf(16), 16)
+	require.NoError(t, err)
+	defer fresh.Discard()
 
 	out := f.run(t, JobVaultRetention)
 	assert.Equal(t, int64(1), out.Removed[RemovedOrphanFolders])
+	assert.Equal(t, int64(1), out.Removed[RemovedOrphanItems])
 	assert.Equal(t, int64(1), out.Removed[RemovedStagingFiles])
-	assert.NoDirExists(t, filepath.Join(f.store.Root(), uuidString(orphan)))
-	assert.NoFileExists(t, leftover.Name())
-	assert.DirExists(t, filepath.Join(f.store.Root(), vault.ID), "a vault's own folder stays")
-	assert.DirExists(t, filepath.Join(f.store.Root(), "not-a-vault"), "only canonical vault folders are considered")
+	assert.Empty(t, f.chunkKeys(t, uuidString(orphan)))
+	assert.Empty(t, f.chunkKeys(t, vault.ID, uuidString(gone)))
+	assert.Equal(t, []string{blobtest.ChunkKey(vault.ID, uuidString(kept), 0)}, f.chunkKeys(t, vault.ID), "a live item's chunks stay")
+	assert.Len(t, f.store.Keys(t, "staging/"), 1, "a fresh staging object stays")
+	assert.Equal(t, []string{"chunks/not-a-vault/x/0"}, f.chunkKeys(t, "not-a-vault", "x"), "only canonical ids are considered")
+
+	again := f.run(t, JobVaultRetention)
+	assert.Zero(t, again.Removed[RemovedOrphanFolders])
+	assert.Zero(t, again.Removed[RemovedOrphanItems])
 }
 
 // receiveType waits for the next event of kind (earlier progress notices may still be in flight).
@@ -186,14 +202,6 @@ func receiveType(t *testing.T, sub *Subscription, kind string) VaultEvent {
 			return e
 		}
 	}
-}
-
-func listOne(t *testing.T, dir string) string {
-	t.Helper()
-	entries, err := os.ReadDir(dir)
-	require.NoError(t, err)
-	require.NotEmpty(t, entries)
-	return entries[0].Name()
 }
 
 type zeroReader struct{ left int }
@@ -296,7 +304,7 @@ func TestRetention_AccountsPastTheRetentionPeriodGoWithTheirVaultsButNeverAGloba
 		assert.Equal(t, 1, f.count(t, "SELECT count(*) FROM users WHERE id = $1", kept))
 	}
 	assert.Equal(t, 0, f.count(t, "SELECT count(*) FROM vaults WHERE id = $1", vault.ID))
-	assert.NoDirExists(t, filepath.Join(f.store.Root(), vault.ID))
+	assert.Empty(t, f.chunkKeys(t, vault.ID))
 	assert.Equal(t, EventVaultGone, receiveType(t, sub, EventVaultGone).Type)
 
 	// A shorter period applies to the next run, and names it.

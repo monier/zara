@@ -11,8 +11,6 @@ import (
 	"context"
 	"io"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"sync"
 	"testing"
 
@@ -20,27 +18,37 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"zara/api/internal/framework/blobs"
+	"zara/api/internal/framework/blobs/blobtest"
 )
 
 type fileFixture struct {
 	vaultFixture
-	store *blobs.DiskStore
+	store *blobtest.Store
 	files *DefaultFileService
+}
+
+// chunkKeys lists the committed chunk keys under vault (and item, when given), relative to the
+// store's prefix.
+func (f fileFixture) chunkKeys(t *testing.T, parts ...string) []string {
+	t.Helper()
+	rest := "chunks/"
+	for _, part := range parts {
+		rest += part + "/"
+	}
+	return f.store.Keys(t, rest)
 }
 
 func newFileFixture(t *testing.T) fileFixture {
 	t.Helper()
 	vf := newVaultFixture(t)
-	store, err := blobs.NewDiskStore(filepath.Join(t.TempDir(), "blobs"))
-	require.NoError(t, err)
+	store := blobtest.NewStore(t)
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	vf.vaults.WithBlobs(store)
 	vf.users.WithBlobs(store)
 	return fileFixture{vaultFixture: vf, store: store, files: NewFileService(vf.pool, vf.settings, store, logger)}
 }
 
-// otherInstance is a second file service on the same database and volume: a restarted or
+// otherInstance is a second file service on the same database and bucket: a restarted or
 // another instance, holding nothing in memory from the first.
 func (f fileFixture) otherInstance() *DefaultFileService {
 	return NewFileService(f.pool, NewSettingsService(f.pool), f.store, slog.New(slog.NewJSONHandler(io.Discard, nil)))
@@ -202,9 +210,8 @@ func TestFiles_TheSameChunkFromTwoInstancesAtOnceIsStoredOnce(t *testing.T) {
 	}
 	wg.Wait()
 	assert.Equal(t, int64(120+116), f.vaultBytes(t, vault.ID), "counted once")
-	entries, err := os.ReadDir(filepath.Join(f.store.Root(), vault.ID, uuidString(item)))
-	require.NoError(t, err)
-	assert.Len(t, entries, 1, "one chunk file, no staging leftovers")
+	assert.Len(t, f.chunkKeys(t, vault.ID, uuidString(item)), 1, "one chunk")
+	assert.Empty(t, f.store.Keys(t, "staging/"), "no staging leftovers")
 }
 
 func TestFiles_LimitsAreCheckedBeforeBytesAndAgainAfter(t *testing.T) {
@@ -275,24 +282,26 @@ type zeros struct{}
 
 func (zeros) Read(p []byte) (int, error) { clear(p); return len(p), nil }
 
-func TestFiles_CompletionChecksTheBytesOnDisk(t *testing.T) {
+func TestFiles_CompletionChecksTheStoredBytes(t *testing.T) {
 	f := newFileFixture(t)
 	ctx := context.Background()
 	vault := f.createVault(t, f.owner)
 	item, _ := f.createFile(t, vault.ID, 10)
 	f.put(t, f.files, vault.ID, item, 10, 0)
-	require.NoError(t, os.Remove(filepath.Join(f.store.Root(), vault.ID, uuidString(item), "0")))
+	require.NoError(t, f.store.DeleteItem(ctx, vault.ID, uuidString(item)))
 	_, err := f.files.Complete(ctx, f.owner, mustUUID(t, vault.ID), item)
-	assert.ErrorIs(t, err, ErrUploadIncomplete)
+	assert.ErrorIs(t, err, ErrUploadIncomplete, "a missing chunk")
+
+	// A stored chunk of the wrong length (altered in storage) fails completion too.
+	f.store.Put(t, blobtest.ChunkKey(vault.ID, uuidString(item), 0), make([]byte, 3))
+	_, err = f.files.Complete(ctx, f.owner, mustUUID(t, vault.ID), item)
+	assert.ErrorIs(t, err, ErrUploadIncomplete, "a chunk of the wrong length")
 }
 
 func TestFiles_DeletingAnItemAVaultOrAnAccountRemovesTheChunks(t *testing.T) {
 	f := newFileFixture(t)
 	ctx := context.Background()
-	exists := func(parts ...string) bool {
-		_, err := os.Stat(filepath.Join(append([]string{f.store.Root()}, parts...)...))
-		return err == nil
-	}
+	exists := func(parts ...string) bool { return len(f.chunkKeys(t, parts...)) > 0 }
 	vault := f.createVault(t, f.owner)
 	item, _ := f.createFile(t, vault.ID, 10)
 	f.put(t, f.files, vault.ID, item, 10, 0)
@@ -342,8 +351,7 @@ func TestFiles_ProgressIsAnnouncedWithoutMovingSeq(t *testing.T) {
 func TestFiles_AViewerReadsCompleteFilesOfItsOwnVaultOnly(t *testing.T) {
 	sf := newShareFixture(t)
 	ctx := context.Background()
-	store, err := blobs.NewDiskStore(filepath.Join(t.TempDir(), "blobs"))
-	require.NoError(t, err)
+	store := blobtest.NewStore(t)
 	f := fileFixture{vaultFixture: sf.vaultFixture, store: store, files: NewFileService(sf.pool, sf.settings, store, slog.New(slog.NewJSONHandler(io.Discard, nil)))}
 
 	viewer, address := sf.viewer(t)

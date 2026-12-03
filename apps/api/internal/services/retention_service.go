@@ -34,8 +34,9 @@ var RateEventRetention = 2 * longestRateWindow()
 const (
 	RemovedVaults         = "vaults"
 	RemovedUploads        = "uploads"
-	RemovedOrphanFolders  = "orphanFolders"
-	RemovedStagingFiles   = "stagingFiles"
+	RemovedOrphanFolders  = "orphanVaultChunks"
+	RemovedOrphanItems    = "orphanItemChunks"
+	RemovedStagingFiles   = "stagingChunks"
 	RemovedSessions       = "sessions"
 	RemovedViewerSessions = "viewerSessions"
 	RemovedViewerAttempts = "viewerAttempts"

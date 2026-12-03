@@ -8,8 +8,8 @@ import { BASE_URL, RUN_DIR } from "./artifacts";
 // Real restarts from inside the containerised runner, without any access to the container engine:
 // the runner writes a request into its run folder's control/ directory (a host bind mount) and the
 // host-side infra/local/e2e-control.sh, started by `make e2e-run` for this run, performs it on the
-// e2e Compose project and answers next to it. Only allow-listed actions on `api` and `api-peer`
-// exist. Scenarios using it run in the `resilience` project: last, alone, one at a time.
+// e2e Compose project and answers next to it. Only allow-listed actions on `api`, `api-peer` and
+// the chunk storage `s3` exist. Scenarios using it run in the `resilience` project: last, alone, one at a time.
 
 export type Instance = "api" | "api-peer";
 export const MAIN_INSTANCES: Instance[] = ["api", "api-peer"];
@@ -81,6 +81,41 @@ export async function answers(instance: Instance): Promise<boolean> {
     return true;
   } catch {
     return false;
+  }
+}
+
+/** Stops the chunk storage service (the `s3` gateway): every instance loses its bucket. */
+export async function stopStorage(): Promise<void> {
+  await control("stop s3");
+}
+
+/** Starts the stopped chunk storage and waits until every main instance is ready again. */
+export async function startStorage(): Promise<void> {
+  await control("start s3");
+  await waitReady(MAIN_INSTANCES);
+}
+
+/** The status of an instance's readiness check (0 when it does not answer). */
+export async function readiness(instance: Instance): Promise<number> {
+  try {
+    const response = await fetch(`${INSTANCE_URLS[instance]}/api/v1/ready`, {
+      signal: AbortSignal.timeout(5_000),
+    });
+    return response.status;
+  } catch {
+    return 0;
+  }
+}
+
+/** The status of an instance's liveness check (0 when it does not answer). */
+export async function liveness(instance: Instance): Promise<number> {
+  try {
+    const response = await fetch(`${INSTANCE_URLS[instance]}/api/v1/health`, {
+      signal: AbortSignal.timeout(5_000),
+    });
+    return response.status;
+  } catch {
+    return 0;
   }
 }
 

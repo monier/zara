@@ -306,6 +306,9 @@ func (c *ShareController) fail(w http.ResponseWriter, r *http.Request, err error
 		httpx.Failure(w, http.StatusBadRequest, CodeViewerRequired, messageViewerRequired)
 	case errors.Is(err, services.ErrRateLimited):
 		httpx.Failure(w, http.StatusTooManyRequests, httpx.CodeTooManyRequests, messageRateLimited)
+	case errors.Is(err, services.ErrStorageUnavailable):
+		httpx.LogFailure(r.Context(), c.logger, slog.LevelWarn, "chunk storage unavailable", err)
+		fileFailure(w, err)
 	default:
 		httpx.LogFailure(r.Context(), c.logger, slog.LevelError, "share request failed", err)
 		httpx.Failure(w, http.StatusInternalServerError, httpx.CodeInternalServerError, "Something went wrong. Please try again.")

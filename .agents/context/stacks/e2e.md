@@ -62,8 +62,11 @@ The runner's `stacks/e2e.md` applies in full; this file adds the repository's sp
   `settings` row `test.clockOffsetSeconds` because the e2e Compose file sets
   `ZARA_E2E_TEST_CLOCK=enabled`). Scenarios that move the clock run in `instance-wide` and reset it
   to 0. `pages/ViewerPage.ts` is the viewer's page object.
-- **Files helper.** `helpers/files.ts`: the e2e runner mounts the API's chunk volume at
-  `E2E_BLOB_DIR` (`/blobs`) to assert what is stored and to alter or swap chunks on disk;
+- **Files helper.** `helpers/files.ts`: the e2e runner reads and writes the chunk bucket over the
+  S3 API (`helpers/storage.ts`, `E2E_S3_*`) to assert what is stored and to alter or swap chunks in
+  storage; the storage outage scenarios stop and start the `s3` service through the control loop
+  (`stopStorage` / `startStorage`), so they live in `*.restart.spec.ts` files (the `resilience`
+  project: last, alone);
   `FileApi` (API uploads of random ciphertext of the right lengths, chunk calls through Node's
   `fetch` so 4 MiB bodies stay out of the API log), `dropFiles` (a deterministic file built in the
   page, dropped again identically for resume), `FAKE_PICKER` / `WITHOUT_PICKER` init scripts (the
@@ -87,7 +90,7 @@ The runner's `stacks/e2e.md` applies in full; this file adds the repository's sp
   run without waiting hours — set its expiry a few seconds ahead through the API (the real path:
   the job is re-planned at that time), or `makeExpiryDue` (the vault expired a second ago and its
   waiting job scheduled at that stored time). No production hook. `pages/JobsPage.ts`. The `api-race` instance has
-  its own `BLOB_DIR` (`/data/blobs/race`) so its orphan sweep never sees the main schema's chunks.
+  its own `S3_PREFIX` (`race/`) so its orphan sweeps never see the main schema's chunks.
 - **Single sign-on helper.** `helpers/sso.ts`: the dev-only OIDC simulator is reached at
   `E2E_SIMULATOR_URL` (`http://oidc-simulator:8080`, also the provider's issuer — the e2e browser
   opens its page on the e2e network), client `zara-e2e` with `E2E_SIMULATOR_CLIENT_SECRET`, public
@@ -97,7 +100,7 @@ The runner's `stacks/e2e.md` applies in full; this file adds the repository's sp
   it), and the browserless flow `beginNodeSignOn` (start → the simulator's form, with a token
   `behaviour`: `wrong-nonce`, `wrong-audience`, `other-issuer`, `expired`, `bad-signature`) +
   `completeNodeSignOn` (the callback on any instance, with the `zara_sso` binding cookie, optionally
-  altered). `api-empty` (`E2E_EMPTY_URL`, schema `E2E_EMPTY_SCHEMA`, own `BLOB_DIR`) is an empty
+  altered). `api-empty` (`E2E_EMPTY_URL`, schema `E2E_EMPTY_SCHEMA`, own `S3_PREFIX`) is an empty
   instance for "the first SSO sign-in becomes SuperAdmin": its provider row is written to the
   database (no administrator exists to add it). `pages/PassphrasePage.ts`; `AuthPage.ssoButton`;
   `SettingsPage.sso*`.

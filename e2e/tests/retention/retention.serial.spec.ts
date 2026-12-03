@@ -12,11 +12,13 @@ import { BASE_URL } from "../../helpers/artifacts";
 import { query } from "../../helpers/db";
 import {
   FileApi,
+  chunkFiles,
   chunkLength,
   fileContent,
   randomChunk,
-  vaultDirExists,
+  vaultHasChunks,
 } from "../../helpers/files";
+import { chunkKey, putObject } from "../../helpers/storage";
 import {
   JobsApi,
   accountExists,
@@ -124,7 +126,7 @@ test.describe("Retention — the jobs and their administration @ui @api", () => 
         await viewer.enter(password);
         await expect(viewer.block(1)).toHaveText("Retention notes", { timeout: 15_000 });
         await expect(viewer.download("kilo.bin")).toBeVisible({ timeout: 20_000 });
-        expect(vaultDirExists(serverId)).toBe(true);
+        expect(await vaultHasChunks(serverId)).toBe(true);
       });
 
       await test.step("Its time comes: the owner's list no longer shows it", async () => {
@@ -163,7 +165,7 @@ test.describe("Retention — the jobs and their administration @ui @api", () => 
         expect(
           await query("SELECT 1 FROM vault_items WHERE vault_id = $1", [serverId]),
         ).toHaveLength(0);
-        expect(vaultDirExists(serverId)).toBe(false);
+        expect(await vaultHasChunks(serverId)).toBe(false);
         const run = await jobs.run(runId);
         expect(run.removed.vaults).toBe(1);
         expect(run.trigger).toBe("manual");
@@ -267,7 +269,7 @@ test.describe("Retention — the jobs and their administration @ui @api", () => 
 
     await test.step("Its vault went with it: rows, chunks, and a vault.gone on the open stream", async () => {
       expect(await vaultRowExists(vault.id)).toBe(false);
-      expect(vaultDirExists(vault.id)).toBe(false);
+      expect(await vaultHasChunks(vault.id)).toBe(false);
       expect(await stream.waitFor((e) => e.event === "vault.gone")).toBeDefined();
       await stream.close();
     });
@@ -458,7 +460,7 @@ test.describe("Retention — the jobs and their administration @ui @api", () => 
       await test.step("An instance died mid-run: it had removed the first vault's rows (not yet its chunks) and recorded one vault", async () => {
         for (const v of vaults) await expireVault(v.id);
         await query("DELETE FROM vaults WHERE id = $1", [vaults[0].id]);
-        expect(vaultDirExists(vaults[0].id)).toBe(true);
+        expect(await vaultHasChunks(vaults[0].id)).toBe(true);
         id = await insertStrandedRun("vault-retention", {
           name: "Vault retention — delete expired vaults",
           removed: { vaults: 1 },
@@ -469,10 +471,10 @@ test.describe("Retention — the jobs and their administration @ui @api", () => 
       await test.step("A live instance takes the run over and finishes it", async () => {
         const run = await jobs.waitRun(id, "succeeded", 120_000);
         expect(run.removed.vaults, "the one before the stop plus the two after").toBe(3);
-        expect(run.removed.orphanFolders, "the first vault's chunks, left behind").toBe(1);
+        expect(run.removed.orphanVaultChunks, "the first vault's chunks, left behind").toBe(1);
         for (const v of vaults) {
           expect(await vaultRowExists(v.id)).toBe(false);
-          expect(vaultDirExists(v.id)).toBe(false);
+          expect(await vaultHasChunks(v.id)).toBe(false);
         }
       });
 
@@ -484,7 +486,7 @@ test.describe("Retention — the jobs and their administration @ui @api", () => 
         }
         const again = await jobs.runToEnd("vault-retention");
         expect(again.removed.vaults ?? 0).toBe(0);
-        expect(again.removed.orphanFolders ?? 0).toBe(0);
+        expect(again.removed.orphanVaultChunks ?? 0).toBe(0);
       });
     });
   });
@@ -601,5 +603,36 @@ test.describe("Retention — the jobs and their administration @ui @api", () => 
     } finally {
       await jobs.setEnabled("vault-retention", true);
     }
+  });
+
+  test("16 Chunks left in storage for a file that no longer exists, inside a vault that still does, are removed by the next vault run and counted; the vault's other files keep theirs", async ({
+    browser,
+    newApi,
+  }) => {
+    test.setTimeout(150_000);
+    const admin = await adminApi(browser, await newApi());
+    const jobs = new JobsApi(admin);
+    await jobs.withVaultJobPaused(async () => {
+      const owner = await apiOwner(browser, newApi, admin);
+      const vault = await owner.createVault();
+      const kept = await fileWithChunk(owner, vault.id);
+      const gone = crypto.randomUUID();
+      await test.step("A removal that failed earlier left a file's chunks behind: its row is gone, its chunks are not", async () => {
+        await putObject(chunkKey(vault.id, gone, 0), randomChunk(1000, 0));
+        await putObject(chunkKey(vault.id, gone, 1), randomChunk(1000, 0));
+        expect(await chunkFiles(vault.id, gone)).toEqual(["0", "1"]);
+      });
+      await test.step("The vault run removes them and counts one file's chunks; the live file keeps its chunk", async () => {
+        const run = await jobs.runToEnd("vault-retention");
+        expect(run.removed.orphanItemChunks, "the departed file's chunks").toBe(1);
+        expect(await chunkFiles(vault.id, gone)).toEqual([]);
+        expect(await chunkFiles(vault.id, kept)).toEqual(["0"]);
+        expect(await vaultRowExists(vault.id)).toBe(true);
+      });
+      await test.step("A new run finds nothing more", async () => {
+        const again = await jobs.runToEnd("vault-retention");
+        expect(again.removed.orphanItemChunks ?? 0).toBe(0);
+      });
+    });
   });
 });

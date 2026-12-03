@@ -83,6 +83,9 @@ const (
 	CodeUploadFinished = "UPLOAD_FINISHED"
 	// CodeFileNotReady: a chunk download of a file still uploading.
 	CodeFileNotReady = "FILE_NOT_READY"
+	// CodeStorageUnavailable: the chunk storage service did not answer; retry shortly (503 with
+	// Retry-After).
+	CodeStorageUnavailable = "STORAGE_UNAVAILABLE"
 )
 
 // Single sign-on error codes (plan sections 5 and 6.1).

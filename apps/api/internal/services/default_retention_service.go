@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -27,11 +28,14 @@ type DefaultRetentionService struct {
 	expiry    VaultExpiryPlanner
 	logger    *slog.Logger
 	batchSize int32
+	// stagingAge is how old a staging object must be to be swept (StagingFileAge; tests shorten
+	// it, since object times cannot be set back).
+	stagingAge time.Duration
 }
 
 // NewRetentionService returns the retention service. store may be nil (no chunk sweep).
 func NewRetentionService(pool *pgxpool.Pool, settings SettingsService, store blobs.Store, logger *slog.Logger) *DefaultRetentionService {
-	return &DefaultRetentionService{pool: pool, settings: settings, blobs: store, logger: logger, batchSize: RetentionBatchSize}
+	return &DefaultRetentionService{pool: pool, settings: settings, blobs: store, logger: logger, batchSize: RetentionBatchSize, stagingAge: StagingFileAge}
 }
 
 // WithBatchSize changes how many rows one transaction handles (tests use small batches to cut a
@@ -210,17 +214,20 @@ func (s *DefaultRetentionService) deleteStaleUploads(ctx context.Context, add fu
 	}
 }
 
-// sweepChunkFolders removes chunk folders whose vault row is gone (a post-commit removal that
-// failed, or a chunk staged while its vault was being deleted) and stale staging files.
+// sweepChunkFolders removes stored chunks nothing can reach any more: those whose vault row is
+// gone (a post-commit removal that failed, or a chunk staged while its vault was being deleted),
+// those whose item row is gone inside a live vault (a failed item removal), and stale staging
+// objects.
 func (s *DefaultRetentionService) sweepChunkFolders(ctx context.Context, add func(string, int64)) error {
 	if s.blobs == nil {
 		return nil
 	}
-	folders, err := s.blobs.Vaults()
+	folders, err := s.blobs.Vaults(ctx)
 	if err != nil {
-		return fmt.Errorf("list chunk folders: %w", err)
+		return fmt.Errorf("list chunk prefixes: %w", err)
 	}
 	const page = 1000
+	var liveVaults []pgtype.UUID
 	for start := 0; start < len(folders); start += page {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -235,7 +242,7 @@ func (s *DefaultRetentionService) sweepChunkFolders(ctx context.Context, add fun
 		}
 		existing, err := db.New(s.pool).ExistingVaultIDs(ctx, ids)
 		if err != nil {
-			return fmt.Errorf("match chunk folders: %w", err)
+			return fmt.Errorf("match chunk prefixes: %w", err)
 		}
 		live := make(map[[16]byte]bool, len(existing))
 		for _, id := range existing {
@@ -244,21 +251,70 @@ func (s *DefaultRetentionService) sweepChunkFolders(ctx context.Context, add fun
 		var orphans int64
 		for _, id := range ids {
 			if live[id.Bytes] {
+				liveVaults = append(liveVaults, id)
 				continue
 			}
-			if err := s.blobs.DeleteVault(uuidString(id)); err != nil {
-				s.logger.WarnContext(ctx, "orphan chunk folder not removed", slog.String("vaultId", uuidString(id)), slog.String("error", err.Error()))
+			if err := s.blobs.DeleteVault(ctx, uuidString(id)); err != nil {
+				s.logger.WarnContext(ctx, "orphan vault chunks not removed", slog.String("vaultId", uuidString(id)), slog.String("error", err.Error()))
 				continue
 			}
 			orphans++
 		}
 		add(RemovedOrphanFolders, orphans)
 	}
-	staging, err := s.blobs.SweepStaging(StagingFileAge)
+	if err := s.sweepOrphanItems(ctx, liveVaults, add); err != nil {
+		return err
+	}
+	staging, err := s.blobs.SweepStaging(ctx, s.stagingAge)
 	if err != nil {
-		return fmt.Errorf("sweep staging files: %w", err)
+		return fmt.Errorf("sweep staging objects: %w", err)
 	}
 	add(RemovedStagingFiles, int64(staging))
+	return nil
+}
+
+// sweepOrphanItems removes, in each live vault, the chunks of items whose row is gone. It lists
+// the vault's chunk prefixes and matches them against the vault's items in one query per vault.
+func (s *DefaultRetentionService) sweepOrphanItems(ctx context.Context, vaults []pgtype.UUID, add func(string, int64)) error {
+	var orphans int64
+	for _, vaultID := range vaults {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		names, err := s.blobs.Items(ctx, uuidString(vaultID))
+		if err != nil {
+			return fmt.Errorf("list item chunk prefixes: %w", err)
+		}
+		if len(names) == 0 {
+			continue
+		}
+		ids := make([]pgtype.UUID, 0, len(names))
+		for _, name := range names {
+			var id pgtype.UUID
+			if id.Scan(name) == nil {
+				ids = append(ids, id)
+			}
+		}
+		existing, err := db.New(s.pool).ExistingItemIDs(ctx, db.ExistingItemIDsParams{VaultID: vaultID, Ids: ids})
+		if err != nil {
+			return fmt.Errorf("match item chunk prefixes: %w", err)
+		}
+		live := make(map[[16]byte]bool, len(existing))
+		for _, id := range existing {
+			live[id.Bytes] = true
+		}
+		for _, id := range ids {
+			if live[id.Bytes] {
+				continue
+			}
+			if err := s.blobs.DeleteItem(ctx, uuidString(vaultID), uuidString(id)); err != nil {
+				s.logger.WarnContext(ctx, "orphan item chunks not removed", slog.String("itemId", uuidString(id)), slog.String("error", err.Error()))
+				continue
+			}
+			orphans++
+		}
+	}
+	add(RemovedOrphanItems, orphans)
 	return nil
 }
 

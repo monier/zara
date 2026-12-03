@@ -11,7 +11,6 @@ import (
 	"crypto/rand"
 	"io"
 	"log/slog"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -21,7 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"zara/api/internal/framework/blobs"
+	"zara/api/internal/framework/blobs/blobtest"
 	"zara/api/internal/framework/database/dbtest"
 	"zara/api/internal/framework/jobs"
 	"zara/api/internal/services"
@@ -40,7 +39,7 @@ type jobsFixture struct {
 	pool     *pgxpool.Pool
 	schema   string
 	settings *services.DefaultSettingsService
-	store    *blobs.DiskStore
+	store    *blobtest.Store
 	vaults   *services.DefaultVaultService
 	owner    pgtype.UUID
 	logger   *slog.Logger
@@ -50,13 +49,12 @@ func newJobsFixture(t *testing.T) jobsFixture {
 	t.Helper()
 	schema := dbtest.NewSchema(t)
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
-	store, err := blobs.NewDiskStore(filepath.Join(t.TempDir(), "blobs"))
-	require.NoError(t, err)
+	store := blobtest.NewStore(t)
 	settings := services.NewSettingsService(schema.Pool)
 	f := jobsFixture{pool: schema.Pool, schema: schema.Name, settings: settings, store: store, logger: logger,
 		vaults: services.NewVaultService(schema.Pool, settings, logger).WithBlobs(store)}
 	f.owner = randomID(t)
-	_, err = f.pool.Exec(context.Background(), `INSERT INTO users (id, email, role_code, status, auth_method, created_by, updated_by)
+	_, err := f.pool.Exec(context.Background(), `INSERT INTO users (id, email, role_code, status, auth_method, created_by, updated_by)
 		VALUES ($1, 'jane.doe@example.com', 'Standard', 'active', 'password', 'test', 'test')`, f.owner)
 	require.NoError(t, err)
 	return f

@@ -17,6 +17,7 @@ graph TD
     Browser["Browser — web app (React SPA)<br/>owner app /, viewer app /v<br/>all encryption happens here"]
     API["api (Go)<br/>/api/v1/* + serves the built web app<br/>port 5600"]
     DB[("PostgreSQL<br/>schema zara<br/>goose + River tables")]
+    S3[("S3-compatible storage<br/>one private bucket: file chunk ciphertext<br/>locally: s3 (Versity S3 Gateway, folder-backed)")]
     Adminer["Adminer :2600<br/>(dev tool)"]
     Allure["Allure dashboard :2601<br/>(dev tool)"]
     E2E["e2e runner (Playwright)<br/>ephemeral zara-e2e project"]
@@ -28,6 +29,7 @@ graph TD
     Browser -- "same origin: HTML, assets, JSON" --> API
     API -. "server-sent events (owner and viewer streams)" .-> Browser
     API -- "pgx pool, search_path=zara" --> DB
+    API -- "S3 API: chunks/, staging/ (no host port)" --> S3
     DB -. "NOTIFY zara.vault_events → every instance" .-> API
     Adminer --> DB
     Browser -- "SSO: sign-in page (navigation)" --> SIM
@@ -37,9 +39,12 @@ graph TD
     E2E -- "localhost:5620 → proxy" --> PROXY
     PROXY --> API
     PROXY --> PEER
-    PEER -- "same schema and chunk volume" --> DB
+    PEER -- "same schema" --> DB
+    PEER -- "same bucket" --> S3
     E2E -. "control/*.request files (run folder)" .-> CTRL
     CTRL -. "compose restart / stop / start / logs" .-> API
+    CTRL -. "stop / start (storage outage scenarios)" .-> S3
+    E2E -. "assertions and tampering only" .-> S3
     E2E -. "assertions only (zara_e2e)" .-> DB
     E2E -. "allure-results (bind mount)" .-> Allure
 ```
@@ -146,14 +151,17 @@ graph TD
   starts the stack (`up --wait`), runs the runner container on its own (`run`), and keeps
   `infra/local/e2e-control.sh` running on the host meanwhile: the runner writes a request file
   into its run folder (`control/`), the script performs the allow-listed action (restart, stop,
-  start of `api`/`api-peer`, or a capture of their logs) with the e2e Compose project and answers
+  start of `api`/`api-peer`, stop or start of the chunk storage `s3`, or a capture of their logs) with the e2e Compose project and answers
   with a file. No container engine socket is ever mounted into a container. The suite also watches
   every browser context for Content-Security-Policy violations and requests to another origin
   (`e2e/helpers/securityWatch.ts`); any finding fails the scenario.
 - Statelessness (plan section 10) is proven end to end: sessions, viewer sessions, attempt counters
   and waits, a pending automatic rotation and a vault expiry falling due while every instance is
   down all survive a real restart of every instance; open live views reconnect to whichever
-  instance answers (Resilience scenarios 01–03).
+  instance answers (Resilience scenarios 01–03). The only shared state is PostgreSQL and the chunk
+  bucket; a storage outage makes every instance report not ready (`/api/v1/ready` 503, liveness
+  still 200) while vaults and text keep working, and they are ready again once it is back, without
+  a restart (Resilience 07, Files 15–16).
 - The e2e stack alone sets `ZARA_E2E_TEST_CLOCK=enabled`, so scenarios can move the
   share-password clock forward through the database instead of waiting 30 s or 24 h.
 - Files (plan section 3.4): a file item's manifest (name, type, size, 4 MiB chunk layout,
@@ -163,9 +171,13 @@ graph TD
   (`POST …/items` type `file`). The browser seals each chunk in a Web Worker
   (`AES-GCM(FK, chunk)`, nonce = index, AAD = item id ‖ index ‖ isLast) and sends raw ciphertext,
   three in flight, with retries and backoff (`PUT …/items/{itemId}/chunks/{n}`). The API checks the
-  owner, the state, the index, the exact length and the vault quota first, then streams the body to
-  a staging file on the shared volume `BLOB_DIR` (`BLOB_DIR/<vault>/<item>/<n>`, atomic rename) and
-  records it under the vault row lock in the item's received-chunk bitmap; it announces
+  owner, the state, the index, the exact length and the vault quota first, then streams the body —
+  never held whole in memory, sent once with its exact length and signed as an unsigned payload,
+  since a streamed body cannot be hashed first — to a staging object of the shared bucket
+  (`staging/<vault>/<item>/<n>-<random>`); under the vault row lock, once the checks pass again, a
+  server-side copy makes it the chunk (`chunks/<vault>/<item>/<n>`), the staging object is removed,
+  and the chunk is recorded in the item's received-chunk bitmap. A chunk refused after it arrived
+  therefore never replaces a stored one, and a ready file's chunks never change; it announces
   `file.progress` (counters, seq not bumped). `GET …/upload` lists received chunks so a reload, a
   browser restart or another instance resumes with the missing ones only (the same file dropped
   again: name, size and modification time match an unfinished manifest, and the browser proves it is
@@ -174,18 +186,34 @@ graph TD
   the last and random received chunks with the stored file key and comparing them byte for byte —
   otherwise it deletes that upload and starts afresh with a new key, so no chunk nonce ever seals
   other plaintext). `POST …/complete` checks
-  every chunk on disk and the limits again, marks the file `ready`, bumps seq. Downloads (`GET
+  every stored chunk's length (one listing of the item's keys, not one request per chunk, since the
+  vault row is locked meanwhile) and the limits again, marks the file `ready`, bumps seq. Downloads (`GET
   /vaults/{id}/items/{itemId}/chunks/{n}` for the owner, `GET /share/{tag}/items/{itemId}/chunks/{n}`
-  for a viewer session, complete files of its own vault only) stream from the volume; the browser
+  for a viewer session, complete files of its own vault only) stream from the bucket through the API
+  — never presigned URLs, so every read stays behind the session check, viewer-session revocation,
+  rate limits and `connect-src 'self'`; the browser
   verifies each chunk as it decrypts and writes through the File System Access API, else a
   temporary file in the origin-private file system, else memory below 256 MiB, else says it
   cannot; a failure or cancel leaves nothing behind. Deleting a file item, a vault, or an account
-  (deleted or reset) removes the chunks after the commit. Chunk bodies are at most 4 MiB + 16 bytes:
+  (deleted or reset) removes the chunks after the commit, detached from the request under its own
+  deadline (a failure is logged and left to the sweeps). A storage failure on a chunk route answers
+  `503 STORAGE_UNAVAILABLE` with `Retry-After: 5`, which the browser retries with backoff. Chunk bodies are at most 4 MiB + 16 bytes:
   a reverse proxy in front must allow that body size. A body the API refuses before reading it
   (wrong length, missing chunk, finished file, full vault, no session) is still read to its end,
-  up to that bound, so the client receives the refusal rather than a connection reset. In Compose, the `blobs` volume is shared by
-  every API instance; the idle `blobs-init` (busybox) service gives it to the API's non-root user
-  first.
+  up to that bound, so the client receives the refusal rather than a connection reset.
+- Chunk storage (temp/s3-storage/plan.md): one private bucket of any S3-compatible service, shared
+  by every instance (`S3_*` settings, apps/api/AGENTS.md). The API never creates the bucket; it
+  refuses to start until the bucket answers and accepts a probe write (retrying for 30 s), then the
+  bucket is a readiness dependency (`HeadBucket`, 2 s). Plain `http` to the endpoint is refused
+  unless `ZARA_DEV_S3_HTTP=enabled`, set only by the infra/local Compose files. Keys hold
+  server-issued UUIDs and an index only, under an optional `S3_PREFIX`. The access key needs
+  `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject` and `s3:ListBucket` on the bucket and prefix,
+  nothing else; block public access on the bucket, and optionally add a lifecycle rule expiring
+  `staging/` after 2 days as a second net. Server-side encryption is optional: the content is
+  encrypted in the browser. In Compose, `s3` is Versity S3 Gateway (Apache-2.0) with its POSIX
+  backend: objects are plain files under `/data/gw/<bucket>/` in the `s3-data` volume, the gateway
+  runs as uid 65532, and the idle `s3-init` (busybox) service gives it the volume and creates the
+  bucket folder first. No host port is published.
 - Retention jobs (plan section 9.2): River periodic jobs, durable in PostgreSQL. Every API
   instance runs a River client (started once its migrations are applied) that works the queue
   `retention`; River's elected leader alone inserts the scheduled runs — `vault-retention` at
@@ -200,8 +228,9 @@ graph TD
   The vault job deletes expired vaults batch by batch (`FOR UPDATE SKIP LOCKED`, condition
   re-checked on the locked row: an owner extending the expiry at that moment wins), announcing
   `vault.gone` in the same transaction and removing chunks after the commit; then uploads with no
-  chunk for 24 h (as an owner's delete: vault lock, total lowered, `item.deleted`), chunk folders
-  with no vault row, staging files older than a day, and expired sessions, viewer sessions, old
+  chunk for 24 h (as an owner's delete: vault lock, total lowered, `item.deleted`), stored chunks
+  with no vault row, stored chunks of items with no row inside a live vault (a failed item
+  removal), staging objects older than a day, and expired sessions, viewer sessions, old
   viewer attempts, stale "viewing now" rows, idle viewer ids and old rate events. The account job
   deletes accounts whose last sign-in (or creation) is older than `accounts.retentionDays`, and
   registrations pending as long, through the administrator's delete path (vaults first, with
@@ -229,9 +258,10 @@ graph TD
   Administration:
   `GET /admin/jobs`, `PUT /admin/jobs/{key}` (`enabled`), `POST /admin/jobs/{key}/run` (202, the
   run or the one already under way), `GET /admin/job-runs`, `GET /admin/job-runs/{id}` —
-  `Global-ReadWrite` only (deviation D-5); the Jobs page polls them. A `BLOB_DIR` belongs to exactly
-  one database schema (the orphan sweep compares folders with that schema's vaults): the e2e
-  `api-race` instance uses its own `BLOB_DIR` inside the shared volume.
+  `Global-ReadWrite` only (deviation D-5); the Jobs page polls them. A key prefix belongs to exactly
+  one database schema (the orphan sweeps compare stored chunks with that schema's vaults and
+  items): the e2e `api-race` and `api-empty` instances use their own `S3_PREFIX` (`race/`, `sso/`)
+  in the shared bucket.
 - Single sign-on (OpenID Connect, plan sections 5, 6.1 and 11): providers are rows of
   `oidc_providers`, managed by `Global-ReadWrite` in Settings (`/api/v1/admin/oidc-providers`,
   plan's PATCH mapped to PUT); the client secret is sealed with AES-256-GCM under a key derived

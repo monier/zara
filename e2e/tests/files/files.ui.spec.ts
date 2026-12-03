@@ -27,7 +27,7 @@ import { ViewerPage } from "../../pages/ViewerPage";
 // Files through the screens (plan section 3.4): the owner uploads through the picker or by
 // dropping, the viewer already on the page sees each file appear live and downloads it at once;
 // the bytes equal the originals. Resume after a reload sends only the missing chunks; the save
-// picker, the private-file fallback, removal, tampering on disk, keyboard use and accessibility.
+// picker, the private-file fallback, removal, tampering in storage, storage outages, keyboard use and accessibility.
 // Test files are small, plus multi-chunk files of three 4 MiB chunks.
 
 type NewApi = (o?: { clientAddress?: string; baseURL?: string }) => Promise<APIRequestContext>;
@@ -335,7 +335,7 @@ test.describe("Files — upload, live list and download @ui", () => {
     });
   });
 
-  test("04 Removing a file removes it for the viewer live and deletes its chunks on disk", async ({
+  test("04 Removing a file removes it for the viewer live and deletes its stored chunks", async ({
     page,
     browser,
     newApi,
@@ -391,7 +391,7 @@ test.describe("Files — upload, live list and download @ui", () => {
     }
   });
 
-  test("06 Adversarial: stored chunks and the database hold no plaintext and no file name; a chunk altered or swapped on disk makes the download fail and saves nothing", async ({
+  test("06 Adversarial: stored chunks and the database hold no plaintext and no file name; a chunk altered or swapped in storage makes the download fail and saves nothing", async ({
     page,
     browser,
     newApi,
@@ -429,18 +429,28 @@ test.describe("Files — upload, live list and download @ui", () => {
         ["altered", () => tamperChunk(shared.serverId, row.id, 1)],
         ["swapped", () => swapChunks(shared.serverId, row.id, 0, 1)],
       ] as const) {
-        await test.step(`A chunk ${label} on disk: the download fails and nothing is saved`, async () => {
+        await test.step(`A chunk ${label} in storage: the download fails and nothing is saved`, async () => {
           const restore = await alter();
           try {
+            // Both steps end with the same message: wait for this download's own first chunk,
+            // so the second step cannot pass on the first step's message.
+            const firstChunk = viewerPage.waitForResponse((r) =>
+              r.url().includes(`/items/${row.id}/chunks/0`),
+            );
             await viewer.download(f.name).click();
+            await firstChunk;
+            await expect(viewer.download(f.name)).toBeVisible({ timeout: 60_000 });
+            await expect
+              .poll(
+                async () =>
+                  (await privateEntries(viewerPage)).filter((n) => n.startsWith("zara-download-")),
+                { timeout: 30_000 },
+              )
+              .toEqual([]);
             await expect(viewer.filesMessage).toHaveText(
               "This file did not pass verification. Nothing was saved.",
-              { timeout: 60_000 },
             );
             expect(downloads).toBe(0);
-            expect(
-              (await privateEntries(viewerPage)).filter((n) => n.startsWith("zara-download-")),
-            ).toEqual([]);
             await snapPage(viewerPage, testInfo, label === "altered" ? 1 : 2, `${label}-refused`);
           } finally {
             await restore();

@@ -6,11 +6,16 @@ import { ADMIN, PASSWORD, newClientAddress } from "../../helpers/accounts";
 import { adminApi, newActor } from "../../helpers/admin";
 import { RUN_DIR } from "../../helpers/artifacts";
 import {
+  MAIN_INSTANCES,
   answers,
   apiLogs,
+  liveness,
+  readiness,
   restartInstances,
   startInstances,
+  startStorage,
   stopInstances,
+  stopStorage,
 } from "../../helpers/control";
 import { query } from "../../helpers/db";
 import { FAKE_PICKER, fileContent, privateFileHash, sha256 } from "../../helpers/files";
@@ -269,7 +274,7 @@ test.describe("Resilience — restarts and what the server keeps @ui", () => {
     });
   });
 
-  test("05 The API's logs over a whole registration, sharing, unlocking, download and single sign-on hold no vault ID, tag, password, passphrase, verifier, auth key or client secret", async ({
+  test("05 The API's logs over a whole registration, sharing, unlocking, download and single sign-on hold no vault ID, tag, password, passphrase, verifier, auth key, client secret or storage secret key", async ({
     page,
     browser,
     newApi,
@@ -373,6 +378,7 @@ test.describe("Resilience — restarts and what the server keeps @ui", () => {
           "share password": [shared.password],
           "account password (the encryption passphrase)": [ADMIN.password, PASSWORD],
           "client secret": [secretValue],
+          "storage secret key": [process.env.E2E_S3_SECRET_ACCESS_KEY ?? ""],
           ...Object.fromEntries(Object.entries(bytes).map(([name, value]) => [name, forms(value)])),
         };
         const found = Object.entries(secrets).flatMap(([name, values]) =>
@@ -392,6 +398,38 @@ test.describe("Resilience — restarts and what the server keeps @ui", () => {
     } finally {
       await viewerActor.context.close();
     }
+  });
+
+  test("07 While the file storage is down every instance reports not ready yet keeps answering, and vaults and text still work; once storage is back every instance is ready again without a restart", async ({
+    browser,
+    newApi,
+  }) => {
+    test.setTimeout(180_000);
+    const owner = await apiOwner(browser, newApi);
+    await stopStorage();
+    try {
+      await test.step("Both instances: readiness 503, liveness 200", async () => {
+        for (const instance of MAIN_INSTANCES) {
+          await expect.poll(() => readiness(instance), { timeout: 30_000 }).toBe(503);
+          expect(await liveness(instance)).toBe(200);
+        }
+      });
+      await test.step("A vault with a text block is created and read: only files need the storage", async () => {
+        const vault = await owner.createVault();
+        await owner.addItem(vault.id);
+        const read = await owner.api.get(`/api/v1/vaults/${vault.id}`, {
+          headers: { Cookie: owner.cookie },
+        });
+        expect(read.status()).toBe(200);
+      });
+    } finally {
+      await startStorage();
+    }
+    await test.step("Storage back: both instances are ready again, and neither was restarted", async () => {
+      for (const instance of MAIN_INSTANCES) expect(await readiness(instance)).toBe(200);
+      const logs = await apiLogs();
+      expect(logs).toContain("dependency unavailable");
+    });
   });
 
   test("06 Over the whole run, no screen broke the Content-Security-Policy or loaded anything from another origin", async ({

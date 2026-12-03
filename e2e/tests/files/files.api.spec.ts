@@ -6,7 +6,7 @@ import {
   chunkFiles,
   fileRows,
   randomChunk,
-  vaultDirExists,
+  vaultHasChunks,
   viewerChunk,
 } from "../../helpers/files";
 import { ApiViewer, b64url, openSse, openViewerStream } from "../../helpers/sharing";
@@ -14,7 +14,7 @@ import { apiOwner } from "../../helpers/vaults";
 import { expect, test } from "../../fixtures/test";
 
 // @api: the server's file rules (plan section 3.4) — chunked uploads whose state lives in the
-// database and on the shared volume (so another instance resumes them), exact chunk lengths,
+// database and in the shared bucket (so another instance resumes them), exact chunk lengths,
 // limits before any byte, completion, live events, who may read which chunk, and chunks deleted
 // with their item, vault and account. Ciphertext here is random bytes of the right lengths.
 
@@ -246,18 +246,18 @@ test.describe("Files — server rules @api", () => {
     expect((await b.files.upload(a.vault.id, mine)).status()).toBe(404);
   });
 
-  test("12 Deleting a vault, and deleting an account, remove their chunks from the volume", async ({
+  test("12 Deleting a vault, and deleting an account, remove their chunks from storage", async ({
     browser,
     newApi,
   }) => {
     const first = await ownerWithVault(browser, newApi);
     const id = await first.files.createOk(first.vault.id, 10);
     expect((await first.files.put(first.vault.id, id, 0, randomChunk(10, 0))).status).toBe(200);
-    expect(vaultDirExists(first.vault.id)).toBe(true);
+    expect(await vaultHasChunks(first.vault.id)).toBe(true);
     expect((await first.owner.call("DELETE", `/api/v1/vaults/${first.vault.id}`)).status()).toBe(
       200,
     );
-    expect(vaultDirExists(first.vault.id)).toBe(false);
+    expect(await vaultHasChunks(first.vault.id)).toBe(false);
 
     const second = await ownerWithVault(browser, newApi);
     const other = await second.files.createOk(second.vault.id, 10);
@@ -268,7 +268,7 @@ test.describe("Files — server rules @api", () => {
     const user = await admin.user(second.owner.email);
     const removed = await admin.call("DELETE", `/api/v1/admin/users/${user.id}`);
     expect(removed.status()).toBe(200);
-    expect(vaultDirExists(second.vault.id)).toBe(false);
+    expect(await vaultHasChunks(second.vault.id)).toBe(false);
     // The account's session went with it.
     const stream = await openSse(
       PEER_URL,

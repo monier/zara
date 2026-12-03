@@ -1,6 +1,10 @@
 package services
 
-import "errors"
+import (
+	"errors"
+
+	"zara/api/internal/framework/blobs"
+)
 
 // Business failures the entry layer maps to its envelope and status.
 var (
@@ -58,3 +62,8 @@ func (e *SSORefusal) Error() string { return "single sign-on refused: " + e.Reas
 func (e *SSORefusal) Is(target error) bool { return target == ErrSSORefused }
 
 func refuse(reason string) error { return &SSORefusal{Reason: reason} }
+
+// ErrStorageUnavailable is a failure of the chunk storage service itself: the request may succeed
+// later (503 STORAGE_UNAVAILABLE; the browser retries a chunk with backoff). It is the storage
+// layer's own sentinel, so errors.Is matches whatever the store wrapped.
+var ErrStorageUnavailable = blobs.ErrUnavailable

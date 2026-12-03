@@ -3,7 +3,7 @@ import { CSRF } from "../../helpers/accounts";
 import { AdminApi, adminApi } from "../../helpers/admin";
 import { BASE_URL } from "../../helpers/artifacts";
 import { query } from "../../helpers/db";
-import { FileApi, randomChunk, vaultDirExists } from "../../helpers/files";
+import { FileApi, randomChunk, vaultHasChunks } from "../../helpers/files";
 import {
   JOB_ROUTES,
   JobsApi,
@@ -30,7 +30,7 @@ async function watchedVault(owner: OwnerApi, newApi: Parameters<typeof ApiViewer
   const files = new FileApi(owner);
   const item = await files.createOk(vault.id, 1000);
   expect((await files.put(vault.id, item, 0, randomChunk(1000, 0))).status).toBe(200);
-  expect(vaultDirExists(vault.id)).toBe(true);
+  expect(await vaultHasChunks(vault.id)).toBe(true);
   const viewer = await ApiViewer.create(newApi, tag);
   await viewer.greet();
   expect((await viewer.unlock(verifier)).status()).toBe(200);
@@ -197,7 +197,7 @@ test.describe("Retention — job routes @api", () => {
       expect(await query("SELECT 1 FROM vault_items WHERE vault_id = $1", [vault.id])).toHaveLength(
         0,
       );
-      expect(vaultDirExists(vault.id)).toBe(false);
+      expect(await vaultHasChunks(vault.id)).toBe(false);
       expect(await stream.waitFor((e) => e.event === "vault.gone", 10_000)).toBeDefined();
       await stream.close();
       expect((await viewer.read()).status()).toBe(404);
@@ -215,7 +215,7 @@ test.describe("Retention — job routes @api", () => {
       const run = await jobs.waitRun(id);
       expect(run.removed.vaults).toBe(1);
       expect(await vaultRowExists(vault.id)).toBe(false);
-      expect(vaultDirExists(vault.id)).toBe(false);
+      expect(await vaultHasChunks(vault.id)).toBe(false);
       expect(await stream.waitFor((e) => e.event === "vault.gone", 10_000)).toBeDefined();
       await stream.close();
       expect((await viewer.read()).status()).toBe(404);

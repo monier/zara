@@ -20,7 +20,7 @@ test.describe("Foundation — service contract @api", () => {
     await allure.feature("Foundation");
   });
 
-  test("05 The service reports itself healthy with its database, in the standard answer format", async ({
+  test("05 The service reports itself healthy with its database and its file storage, in the standard answer format", async ({
     api,
   }) => {
     await test.step("Ask for health", async () => {
@@ -33,7 +33,10 @@ test.describe("Foundation — service contract @api", () => {
         data: {
           app: "zara-api",
           state: "Healthy",
-          dependencies: [{ name: "postgres", available: true }],
+          dependencies: [
+            { name: "postgres", available: true },
+            { name: "s3", available: true },
+          ],
         },
       });
       expect(body.data.version).toMatch(/^\d+\.\d+\.\d+$/);

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -125,8 +126,8 @@ func (s *DefaultFileService) StoreChunk(ctx context.Context, slot ChunkSlot, bod
 		return s.Upload(ctx, slot.Owner, slot.VaultID, slot.ItemID)
 	}
 	vaultText, itemText := uuidString(slot.VaultID), uuidString(slot.ItemID)
-	// The body goes to disk first, with no lock held: a slow upload never blocks the vault.
-	staged, err := s.blobs.Stage(vaultText, itemText, slot.Index, body, slot.Size)
+	// The body goes to storage first, with no lock held: a slow upload never blocks the vault.
+	staged, err := s.blobs.Stage(ctx, vaultText, itemText, slot.Index, body, slot.Size)
 	if errors.Is(err, blobs.ErrSizeMismatch) {
 		return UploadState{}, ErrChunkSize
 	}
@@ -162,9 +163,9 @@ func (s *DefaultFileService) StoreChunk(ctx context.Context, slot ChunkSlot, bod
 		if locked.Bytes+slot.Size > settings.VaultBytes {
 			return &LimitError{Kind: LimitVaultBytes, Limit: settings.VaultBytes}
 		}
-		// Visible on disk before the bit is set; if the commit then fails, the bit stays unset and
-		// the browser sends the chunk again (same bytes).
-		if err := staged.Commit(); err != nil {
+		// Visible in storage before the bit is set; if the commit then fails, the bit stays unset
+		// and the browser sends the chunk again (same bytes).
+		if err := staged.Commit(ctx); err != nil {
 			return err
 		}
 		updated, err := q.MarkChunkReceived(ctx, db.MarkChunkReceivedParams{ID: slot.ItemID, ChunkIndex: int32(slot.Index), Size: slot.Size, Actor: uuidString(slot.Owner)})
@@ -223,15 +224,16 @@ func (s *DefaultFileService) Complete(ctx context.Context, owner, vaultID, itemI
 		if countBits(item.ChunksReceived) != count {
 			return ErrUploadIncomplete
 		}
-		// The bytes on disk must be exactly the declared ones, chunk by chunk.
-		vaultText, itemText := uuidString(vaultID), uuidString(itemID)
+		// The stored bytes must be exactly the declared ones, chunk by chunk — read in one listing,
+		// not one request per chunk, since the vault row is locked meanwhile.
+		sizes, err := s.blobs.Sizes(ctx, uuidString(vaultID), uuidString(itemID))
+		if err != nil {
+			return err
+		}
 		for i := range count {
-			size, err := s.blobs.Size(vaultText, itemText, i)
-			if errors.Is(err, blobs.ErrNotFound) || (err == nil && size != ChunkCiphertextSize(item.FileSize.Int64, int64(i))) {
+			size, ok := sizes[i]
+			if !ok || size != ChunkCiphertextSize(item.FileSize.Int64, int64(i)) {
 				return ErrUploadIncomplete
-			}
-			if err != nil {
-				return err
 			}
 		}
 		fileLimit := min(settings.FileBytes, HardMaxFileBytes)
@@ -272,7 +274,7 @@ func (s *DefaultFileService) OpenOwnerChunk(ctx context.Context, owner, vaultID,
 		}
 		return nil, 0, ErrFileNotReady
 	}
-	return s.open(vaultID, itemID, index, int(row.ChunkCount.Int32))
+	return s.open(ctx, vaultID, itemID, index, int(row.ChunkCount.Int32))
 }
 
 // OpenViewerChunk implements FileService.
@@ -284,14 +286,14 @@ func (s *DefaultFileService) OpenViewerChunk(ctx context.Context, session Viewer
 	if err != nil {
 		return nil, 0, fmt.Errorf("read file item: %w", err)
 	}
-	return s.open(item.VaultID, itemID, index, int(item.ChunkCount.Int32))
+	return s.open(ctx, item.VaultID, itemID, index, int(item.ChunkCount.Int32))
 }
 
-func (s *DefaultFileService) open(vaultID, itemID pgtype.UUID, index, count int) (io.ReadCloser, int64, error) {
+func (s *DefaultFileService) open(ctx context.Context, vaultID, itemID pgtype.UUID, index, count int) (io.ReadCloser, int64, error) {
 	if index < 0 || index >= count {
 		return nil, 0, ErrNotFound
 	}
-	r, n, err := s.blobs.Open(uuidString(vaultID), uuidString(itemID), index)
+	r, n, err := s.blobs.Open(ctx, uuidString(vaultID), uuidString(itemID), index)
 	if errors.Is(err, blobs.ErrNotFound) {
 		return nil, 0, ErrNotFound
 	}
@@ -315,21 +317,28 @@ func receivedIndices(bitmap []byte, count int) []int32 {
 	return out
 }
 
-// removeBlobs deletes chunk directories after the transaction that deleted their rows committed.
-// A failure is logged, not returned: the rows are gone, so nothing can reach the chunks, and the
-// retention job's sweep of chunk directories without a vault (draft 8) removes what is left.
+// removeBlobs deletes chunks after the transaction that deleted their rows committed. It runs
+// detached from the request (a browser that leaves does not cancel it) under its own deadline. A
+// failure is logged, not returned: the rows are gone, so nothing can reach the chunks, and the
+// retention job's sweeps of chunks without a vault or an item remove what is left.
 func removeBlobs(ctx context.Context, store blobs.Store, logger *slog.Logger, vaultIDs []pgtype.UUID, vaultID, itemID pgtype.UUID) {
 	if store == nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), removeBlobsTimeout)
+	defer cancel()
 	for _, id := range vaultIDs {
-		if err := store.DeleteVault(uuidString(id)); err != nil {
+		if err := store.DeleteVault(ctx, uuidString(id)); err != nil {
 			logger.WarnContext(ctx, "vault chunks not removed", slog.String("vaultId", uuidString(id)), slog.String("error", err.Error()))
 		}
 	}
 	if vaultID.Valid && itemID.Valid {
-		if err := store.DeleteItem(uuidString(vaultID), uuidString(itemID)); err != nil {
+		if err := store.DeleteItem(ctx, uuidString(vaultID), uuidString(itemID)); err != nil {
 			logger.WarnContext(ctx, "item chunks not removed", slog.String("itemId", uuidString(itemID)), slog.String("error", err.Error()))
 		}
 	}
 }
+
+// removeBlobsTimeout bounds the removal of the chunks of one deletion (a vault holds at most a
+// few thousand chunks: a handful of list and batch-delete calls).
+const removeBlobsTimeout = 2 * time.Minute

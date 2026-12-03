@@ -77,8 +77,9 @@ when an image or `.env.example` sets `ZARA_E2E_TEST_CLOCK` or `ZARA_DEV_OIDC_HTT
   `SameSite=Lax`. Every rotation deletes the vault's viewer sessions. The e2e-only clock seam
   (`ZARA_E2E_TEST_CLOCK=enabled`) exists only in the e2e Compose file.
 - Files: the server sees a file's declared size and chunk count only (name, type and file key are
-  in the manifest sealed under the vault key) and stores opaque chunk ciphertext on the `BLOB_DIR`
-  volume (files 0600, directories 0700, canonical UUID paths only). Chunk downloads are served only
+  in the manifest sealed under the vault key) and stores opaque chunk ciphertext in a private S3-compatible bucket
+  (canonical UUID keys only; `https` only outside the local stacks; a least-privilege access key
+  that is never logged; downloads stream through the API, never presigned URLs). Chunk downloads are served only
   for complete files: to the owner, or to a viewer session of that vault. Decrypted files are saved
   as `application/octet-stream` downloads, never opened in the app's origin. The request log never
   records chunk bodies.

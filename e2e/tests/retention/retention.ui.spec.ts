@@ -1,7 +1,7 @@
 import * as allure from "allure-js-commons";
 import { newActor } from "../../helpers/admin";
 import { query } from "../../helpers/db";
-import { fileContent, vaultDirExists } from "../../helpers/files";
+import { fileContent, vaultHasChunks } from "../../helpers/files";
 import { expiryJobs, vaultRowExists } from "../../helpers/jobs";
 import { browserOwner } from "../../helpers/vaults";
 import { expect, snapPage, test } from "../../fixtures/test";
@@ -78,7 +78,7 @@ test.describe("Retention — the Jobs page is for SuperAdmins only @ui", () => {
       await viewer.enter(password);
       await expect(viewer.block(1)).toHaveText("Deleted by hand", { timeout: 15_000 });
       await expect(viewer.download("hand.bin")).toBeVisible({ timeout: 20_000 });
-      expect(vaultDirExists(serverId)).toBe(true);
+      expect(await vaultHasChunks(serverId)).toBe(true);
     });
 
     await test.step("The owner deletes it from its page", async () => {
@@ -88,12 +88,12 @@ test.describe("Retention — the Jobs page is for SuperAdmins only @ui", () => {
       await snap("after-delete");
     });
 
-    await test.step("At once: no row, no item, no chunk folder, and no expiry job left behind or run", async () => {
+    await test.step("At once: no row, no item, no stored chunk, and no expiry job left behind or run", async () => {
       expect(await vaultRowExists(serverId)).toBe(false);
       expect(await query("SELECT 1 FROM vault_items WHERE vault_id = $1", [serverId])).toHaveLength(
         0,
       );
-      expect(vaultDirExists(serverId)).toBe(false);
+      expect(await vaultHasChunks(serverId)).toBe(false);
       expect(await expiryJobs(serverId), "the planned job went with the vault; none ran").toEqual(
         [],
       );

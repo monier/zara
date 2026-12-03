@@ -24,8 +24,17 @@ func validEnv() map[string]string {
 	return map[string]string{
 		"APP_SECRET":   validSecret,
 		"DATABASE_URL": "postgres://zara:pw@postgres:5432/zara?sslmode=disable",
+		"S3_ENDPOINT":  "https://s3.example.com",
+		"S3_REGION":    "us-east-1",
+		"S3_BUCKET":    "zara-chunks",
+		// nosemgrep: generic.secrets.security.detected-generic-secret.detected-generic-secret -- fixed test values, not credentials of any system
+		"S3_ACCESS_KEY_ID":     "test-access",
+		"S3_SECRET_ACCESS_KEY": storageSecret,
 	}
 }
+
+// nosemgrep: generic.secrets.security.detected-generic-secret.detected-generic-secret -- a fixed test value, not a credential of any system
+const storageSecret = "storage-secret-never-printed"
 
 func TestLoad_AppliesDefaults(t *testing.T) {
 	cfg, err := Load(context.Background(), lookupFrom(validEnv()))

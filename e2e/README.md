@@ -23,7 +23,7 @@ saved under `logs/containers/`, the security watch's per-test lines under `secur
 | `helpers/admin.ts` | A SuperAdmin session through the sign-in screen, the administration API (`AdminApi`), second browser actors, `DEFAULT_SETTINGS` |
 | `helpers/vaults.ts` | Owners for the Vaults slice: through the screens (`browserOwner`, real keys) or the API (`apiOwner`, random keys, `OwnerApi`), random vault bodies, `settleTemporaryPassword` |
 | `helpers/sharing.ts` | Viewers for the Sharing slice: `ApiViewer` (browserless viewer with its own address and cookies), `failFromNewViewers`, a browser vault's tag and counters from the database, stream readers, and the e2e-only share clock offset (`setShareClockOffset`) |
-| `helpers/files.ts` | Files slice: the API chunk volume mounted at `E2E_BLOB_DIR` (what is stored, tampering), `FileApi` uploads of random ciphertext, `dropFiles`, the `FAKE_PICKER` / `WITHOUT_PICKER` init scripts for the download strategies |
+| `helpers/files.ts` | Files slice: what is stored and tampering, through `helpers/storage.ts` (the chunk bucket over the S3 API at `E2E_S3_ENDPOINT`), `FileApi` uploads of random ciphertext, `dropFiles`, the `FAKE_PICKER` / `WITHOUT_PICKER` init scripts for the download strategies |
 | `helpers/jobs.ts` | Retention slice: `JobsApi` (pause, Run now, wait for a run), time moved by stored timestamps (`expireVault`, `shiftVaultBack`, `setInactiveFor`), a scheduled tick and a stranded run written as River would |
 | `helpers/db.ts` | Database assertions and the one state no screen offers (a forced password change keeping the keys; e2e only) |
 | `scripts/run.sh` | Container entry: forward (`scripts/forward.mjs`), wait for readiness, run, rotate, refresh the shared Allure results |

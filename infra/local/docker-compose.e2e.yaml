@@ -34,9 +34,12 @@ services:
       # An instance on its own empty schema, for the "first account" race.
       E2E_RACE_URL: http://api-race:8080
       E2E_RACE_SCHEMA: ${DB_SCHEMA}_race
-      # The chunk volume the API instances share, for assertions on what is stored (no plaintext,
-      # chunks deleted) and for the tampering scenarios. Never used by the product itself.
-      E2E_BLOB_DIR: /blobs
+      # The chunk bucket the API instances share, for assertions on what is stored (no plaintext,
+      # chunks deleted) and for the tampering and outage scenarios. Never used by the product itself.
+      E2E_S3_ENDPOINT: http://s3:7070
+      E2E_S3_BUCKET: ${S3_BUCKET}
+      E2E_S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID}
+      E2E_S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY}
       # Single sign-on against the OIDC simulator (dev and e2e only): the browser and the runner reach
       # its page on the e2e network; zara-e2e is its confidential test client, zara-public a public one.
       E2E_SIMULATOR_URL: http://oidc-simulator:8080
@@ -52,7 +55,6 @@ services:
     volumes:
       # The host target is mounted onto the container's artifacts dir: LOCAL_FOLDER delivery is the mount.
       - ${E2E_ARTIFACTS_HOST_DIR:-../../e2e/artifacts}:/app/artifacts
-      - blobs:/blobs
     depends_on:
       api:
         condition: service_healthy
@@ -134,7 +136,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      blobs-init:
+      s3:
         condition: service_healthy
 
   # Same image, its own schema: an empty instance (see E2E_RACE_URL above).
@@ -149,10 +151,10 @@ services:
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}_e2e?sslmode=disable
       DB_SCHEMA: ${DB_SCHEMA}_race
-      # Its own chunk folder inside the shared volume: the retention job's sweep of chunk folders
-      # without a vault row must only ever see the folders of its own schema (a BLOB_DIR belongs to
-      # exactly one database schema). The main instances ignore this non-UUID folder.
-      BLOB_DIR: /data/blobs/race
+      # Its own key prefix in the shared bucket: the retention job's sweeps of chunks without a vault
+      # or an item row must only ever see the keys of its own schema (a prefix belongs to exactly one
+      # database schema). The main instances list chunks/ and staging/ only, never race/.
+      S3_PREFIX: race/
       TRUSTED_PROXY_HEADER: X-Forwarded-For
       TRUSTED_PROXY_CIDRS: 0.0.0.0/0,::/0
       # e2e only: the share-password clock follows the offset the suite writes to the database
@@ -161,7 +163,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      blobs-init:
+      s3:
         condition: service_healthy
 
   # Same image, its own empty schema: the first single sign-on of an instance (see E2E_EMPTY_URL).
@@ -177,15 +179,15 @@ services:
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}_e2e?sslmode=disable
       DB_SCHEMA: ${DB_SCHEMA}_sso
-      # Its own chunk folder: a BLOB_DIR belongs to exactly one schema (see api-race).
-      BLOB_DIR: /data/blobs/sso
+      # Its own key prefix: a prefix belongs to exactly one schema (see api-race).
+      S3_PREFIX: sso/
       TRUSTED_PROXY_HEADER: X-Forwarded-For
       TRUSTED_PROXY_CIDRS: 0.0.0.0/0,::/0
       PUBLIC_URL: http://api-empty:8080
     depends_on:
       postgres:
         condition: service_healthy
-      blobs-init:
+      s3:
         condition: service_healthy
 
 # Dev tools (adminer, allure) carry the `tools` profile, which the e2e run never enables.

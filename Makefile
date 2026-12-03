@@ -104,9 +104,10 @@ _guard-simulator:
 	@echo "▶ guard: the OIDC simulator is in no deployable artefact"
 
 # The e2e-only and dev-only switches never reach an image or the API's defaults: ZARA_E2E_TEST_CLOCK
-# lives in docker-compose.e2e.yaml only, ZARA_DEV_OIDC_HTTP in the infra/local Compose files only.
+# lives in docker-compose.e2e.yaml only, ZARA_DEV_OIDC_HTTP and ZARA_DEV_S3_HTTP in the infra/local
+# Compose files only.
 _guard-dev-flags:
-	@if grep -n 'ZARA_E2E_TEST_CLOCK\|ZARA_DEV_OIDC_HTTP' apps/api/Dockerfile apps/api/Dockerfile.with-frontend .env.example; then \
+	@if grep -n 'ZARA_E2E_TEST_CLOCK\|ZARA_DEV_OIDC_HTTP\|ZARA_DEV_S3_HTTP' apps/api/Dockerfile apps/api/Dockerfile.with-frontend .env.example; then \
 	  echo "a dev/e2e-only switch is set in an image or the environment template"; exit 1; \
 	fi
 	@if grep -n 'ZARA_E2E_TEST_CLOCK' infra/local/docker-compose.yaml; then \

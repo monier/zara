@@ -23,21 +23,45 @@ services:
       timeout: 3s
       retries: 20
 
-  # Gives the chunk volume to the API's non-root user (distroless `nonroot`, uid 65532) before any
-  # API instance starts: a fresh named volume is root-owned on some engines. It then idles instead
-  # of exiting, because the e2e run stops the whole stack when any container exits
-  # (--abort-on-container-exit); it is healthy once the volume belongs to that user (marker file).
-  blobs-init:
+  # Prepares the S3 gateway's storage before it starts: gives the volume to the gateway's non-root
+  # user (uid 65532; a fresh named volume is root-owned on some engines) and creates the bucket, which
+  # the gateway's POSIX backend keeps as a top-level folder. The API never creates the bucket — an
+  # operator does; this is the local operator. It then idles instead of exiting, because the e2e run
+  # stops the whole stack when any container exits; it is healthy once the bucket exists (marker).
+  s3-init:
     image: docker.io/library/busybox:1.37.0
-    command: ["sh", "-c", "chown 65532:65532 /data/blobs && chmod 0700 /data/blobs && touch /tmp/owned && exec sleep 2147483647"]
+    command: ["sh", "-c", "mkdir -p /data/gw/${S3_BUCKET} && chown -R 65532:65532 /data/gw && chmod 0700 /data/gw && touch /tmp/ready && exec sleep 2147483647"]
     stop_signal: SIGKILL
     volumes:
-      - blobs:/data/blobs
+      - s3-data:/data
     healthcheck:
-      test: ["CMD", "test", "-f", "/tmp/owned"]
+      test: ["CMD", "test", "-f", "/tmp/ready"]
       interval: 1s
       timeout: 2s
       retries: 30
+
+  # File chunk storage: Versity S3 Gateway (Apache-2.0) serving the S3 API over a folder (POSIX
+  # backend) — the local stand-in for any S3-compatible service (temp/s3-storage/plan.md S-3). Objects
+  # are plain files under /data/gw/<bucket>/ in the s3-data volume. No host port: only the API (and
+  # the e2e runner) reach it, on the Compose network.
+  s3:
+    image: docker.io/versity/versitygw:v1.11.0
+    user: "65532:65532"
+    command: ["--quiet", "posix", "--dir-perms", "0700", "--file-perms", "0600", "/data/gw"]
+    environment:
+      ROOT_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID}
+      ROOT_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY}
+      VGW_REGION: us-east-1
+    volumes:
+      - s3-data:/data
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "7070"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    depends_on:
+      s3-init:
+        condition: service_healthy
 
   # The Go API, serving the built web app (Option B: apps/web is staged into apps/api/web-dist).
   api:
@@ -53,14 +77,19 @@ services:
       TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
       PORT: "8080"
       WEB_DIR: /app/web
-      # File chunk ciphertext: a volume every instance of the API mounts (plan section 3.4).
-      BLOB_DIR: /data/blobs
+      # File chunk ciphertext: one bucket every instance of the API shares (temp/s3-storage/plan.md).
+      S3_ENDPOINT: http://s3:7070
+      S3_REGION: us-east-1
+      S3_BUCKET: ${S3_BUCKET}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY}
+      S3_FORCE_PATH_STYLE: "true"
+      # Local stacks only: the gateway on the Compose network speaks plain http. Never set in the image.
+      ZARA_DEV_S3_HTTP: enabled
       # The instance's own origin: single sign-on's exact redirect URI is built from it.
       PUBLIC_URL: http://localhost:${API_HOST_PORT}
       # Local stacks only: accept the http issuer of the OIDC simulator. Never set in the image.
       ZARA_DEV_OIDC_HTTP: enabled
-    volumes:
-      - blobs:/data/blobs
     ports:
       - "${API_HOST_PORT}:8080"
     healthcheck:
@@ -71,7 +100,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      blobs-init:
+      s3:
         condition: service_healthy
 
   # OIDC SIMULATOR — development and e2e only, never deployed (apps/oidc-simulator). Stands in for
@@ -130,8 +159,8 @@ services:
 
 volumes:
   postgres-data:
-  # File chunks (BLOB_DIR), shared by every API instance.
-  blobs:
+  # The S3 gateway's folder: file chunk ciphertext of every API instance (bucket ${S3_BUCKET}).
+  s3-data:
 
 # Do NOT pin the default network's `name:`. Compose scopes the default network per project
 # (`<project>_default`), which keeps the dev stack (project `zara`) and the ephemeral e2e

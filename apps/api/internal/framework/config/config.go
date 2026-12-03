@@ -33,9 +33,9 @@ type Config struct {
 	LogLevel slog.Level
 	// WebDir is the folder holding the built web app (index.html and assets/).
 	WebDir string
-	// BlobDir is the folder holding file chunk ciphertext (BLOB_DIR): a volume shared by every
+	// Storage is the S3-compatible bucket holding file chunk ciphertext, shared by every
 	// instance, so any instance can take or serve any chunk.
-	BlobDir string
+	Storage StorageConfig
 	// TrustedProxyHeader names the request header carrying the client address set by a trusted
 	// reverse proxy (e.g. X-Forwarded-For). Empty: the connection's peer address is the client.
 	TrustedProxyHeader string
@@ -136,7 +136,13 @@ func Load(ctx context.Context, lookup LookupFunc) (Config, error) {
 		return Config{}, fmt.Errorf("%w: ZARA_DEV_OIDC_HTTP must be empty or \"enabled\"", ErrInvalidConfig)
 	}
 
+	storage, err := loadStorage(ctx, get, secrets)
+	if err != nil {
+		return Config{}, fmt.Errorf("%w: %w", ErrInvalidConfig, err)
+	}
+
 	return Config{
+		Storage:            storage,
 		PublicURL:          publicURL,
 		OIDCAllowHTTP:      oidcHTTP,
 		TestClock:          testClock,
@@ -146,7 +152,6 @@ func Load(ctx context.Context, lookup LookupFunc) (Config, error) {
 		DBSchema:           schema,
 		LogLevel:           level,
 		WebDir:             get("WEB_DIR", "/app/web"),
-		BlobDir:            get("BLOB_DIR", "/data/blobs"),
 		TrustedProxyHeader: proxyHeader,
 		TrustedProxies:     proxies,
 	}, nil

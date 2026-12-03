@@ -95,7 +95,7 @@ func (c *VaultsController) createFileItem(w http.ResponseWriter, r *http.Request
 
 // PutChunk answers PUT /api/v1/vaults/{id}/items/{itemId}/chunks/{n}: one chunk's ciphertext. The
 // checks that need no body (ownership, state, index, room in the vault, declared length) run
-// first; the body is then streamed to disk with a cap of its exact length.
+// first; the body is then streamed to storage with a cap of its exact length.
 func (c *VaultsController) PutChunk(w http.ResponseWriter, r *http.Request) {
 	principal, _ := principalFrom(r.Context())
 	id, itemID, ok := ownerItemPath(w, r)
@@ -223,6 +223,9 @@ func fileFailure(w http.ResponseWriter, err error) bool {
 		httpx.Failure(w, http.StatusConflict, CodeUploadFinished, "This file is complete already.")
 	case errors.Is(err, services.ErrFileNotReady):
 		httpx.Failure(w, http.StatusConflict, CodeFileNotReady, "This file is still uploading.")
+	case errors.Is(err, services.ErrStorageUnavailable):
+		w.Header().Set("Retry-After", "5")
+		httpx.Failure(w, http.StatusServiceUnavailable, CodeStorageUnavailable, "File storage is unavailable right now. Try again in a moment.")
 	default:
 		return false
 	}

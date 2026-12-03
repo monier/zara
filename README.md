@@ -137,8 +137,16 @@ logged only as a keyed hash). A SuperAdmin sees the same and cannot decrypt anyt
 ## Running in production
 
 - **One container image** (`apps/api/Dockerfile.with-frontend`) serves the API and the web app on
-  one origin, plus **PostgreSQL** and a **volume for file chunks** (`BLOB_DIR`) shared by every
-  instance. Put it behind HTTPS (the cookies are `Secure`; HSTS is sent).
+  one origin, plus **PostgreSQL** and **one private bucket of any S3-compatible service** for file
+  chunks, shared by every instance (tested with Versity S3 Gateway; AWS S3 and other services that
+  speak the S3 API work the same). Put it behind HTTPS (the cookies are `Secure`; HSTS is sent).
+- **Chunk storage**: create the bucket yourself (the API never creates it) and keep it private
+  (block public access). Give the API an access key limited to `s3:PutObject`, `s3:GetObject`,
+  `s3:DeleteObject` and `s3:ListBucket` on that bucket (and prefix). The endpoint must be `https`.
+  Optionally add a lifecycle rule expiring `staging/` after 2 days. Content is encrypted in the
+  browser, so server-side encryption is optional. If the storage is down, uploads and downloads
+  answer `503` (the browser retries) and `/api/v1/ready` reports not ready; vaults and text keep
+  working.
 - **Several instances**: run as many as you like with the same environment. Sessions, rate limits,
   attempt counters, settings, single sign-on handshakes, jobs and live-update sequence numbers live
   in PostgreSQL; live updates fan out through `LISTEN/NOTIFY`; migrations take an advisory lock, so
@@ -160,14 +168,19 @@ logged only as a keyed hash). A SuperAdmin sees the same and cannot decrypt anyt
 | `DB_SCHEMA` | no | `zara` | Schema holding every table (River's included) |
 | `PORT` | no | `8080` | Listen port inside the container |
 | `WEB_DIR` | no | `/app/web` | Folder of the built web app |
-| `BLOB_DIR` | no | `/data/blobs` | File chunk ciphertext; a volume shared by every instance of one schema; must be writable |
+| `S3_ENDPOINT` | yes | — | Base URL of the S3-compatible service holding file chunks (`https://…`) |
+| `S3_REGION` | yes | — | Signing region (`us-east-1` for most self-hosted services) |
+| `S3_BUCKET` | yes | — | The existing private bucket |
+| `S3_PREFIX` | no | empty | Key prefix ending in `/`, so several instances with their own schema can share a bucket; one prefix per schema |
+| `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | yes | — | The bucket's credentials (never logged) |
+| `S3_FORCE_PATH_STYLE` | no | `false` | `true` for most self-hosted services (bucket in the path, not the host name) |
 | `LOG_LEVEL` | no | `info` | `verbose`, `debug`, `info`, `warning`, `error` (JSON logs on stdout) |
 | `TRUSTED_PROXY_HEADER` | no | empty | Header carrying the client address set by your reverse proxy (e.g. `X-Forwarded-For`) |
 | `TRUSTED_PROXY_CIDRS` | with the header | empty | Comma-separated networks of the proxies allowed to set it |
 | `PUBLIC_URL` | for single sign-on | empty | The instance's own origin (e.g. `https://zara.example`); the redirect URI is `<PUBLIC_URL>/api/v1/auth/oidc/callback`. Empty: single sign-on is off |
 
-`ZARA_DEV_OIDC_HTTP` and `ZARA_E2E_TEST_CLOCK` exist for the local and e2e stacks only (an http
-identity provider, a movable share clock); `make lint` fails if an image or the environment
+`ZARA_DEV_OIDC_HTTP`, `ZARA_DEV_S3_HTTP` and `ZARA_E2E_TEST_CLOCK` exist for the local and e2e
+stacks only (an http identity provider, the http local storage gateway, a movable share clock); `make lint` fails if an image or the environment
 template sets them. The local stack's variables (`POSTGRES_*`, host ports, e2e artifacts) are in
 `.env.example`.
 

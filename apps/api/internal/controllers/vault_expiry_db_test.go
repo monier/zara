@@ -10,8 +10,6 @@ package controllers
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -19,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"zara/api/internal/framework/blobs/blobtest"
 	"zara/api/internal/services"
 )
 
@@ -100,13 +99,12 @@ func (f jobsFixture) makeDue(t *testing.T, vault string) {
 	require.NoError(t, err)
 }
 
-// chunkFolder writes a chunk-like file in the vault's folder of the chunk store.
+// chunkFolder stores a chunk-like object under the vault's prefix of the chunk store and returns
+// that prefix (relative to the store's own).
 func (f jobsFixture) chunkFolder(t *testing.T, vault string) string {
 	t.Helper()
-	dir := filepath.Join(f.store.Root(), vault)
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, vault), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, vault, "0"), randomBytes(t, 64), 0o600))
-	return dir
+	f.store.Put(t, blobtest.ChunkKey(vault, vault, 0), randomBytes(t, 64))
+	return "chunks/" + vault + "/"
 }
 
 func mustUUID(t *testing.T, s string) pgtype.UUID {
@@ -249,7 +247,7 @@ func TestVaultExpiry_ADueJobDeletesTheRowsAndChunksAndAnnouncesVaultGone(t *test
 	assert.Equal(t, "Vault expiry — delete vault "+v.ID[:8], run.Name)
 	assert.Zero(t, f.count(t, "SELECT count(*) FROM vaults WHERE id = $1", v.ID))
 	assert.Zero(t, f.count(t, "SELECT count(*) FROM vault_items WHERE vault_id = $1", v.ID))
-	assert.NoDirExists(t, dir)
+	assert.Empty(t, f.store.Keys(t, dir), "the vault's chunks are gone")
 	select {
 	case e := <-sub.Events():
 		assert.Equal(t, services.EventVaultGone, e.Type)

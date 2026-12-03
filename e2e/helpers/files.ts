@@ -1,11 +1,9 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import { readdir, readFile, writeFile } from "node:fs/promises";
-import path from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { CSRF } from "./accounts";
 import { BASE_URL } from "./artifacts";
 import { query } from "./db";
+import { chunkKey, getObject, listKeys, putObject } from "./storage";
 import type { OwnerApi } from "./vaults";
 
 // Files slice helpers. Test files are small (a few KiB) plus one multi-chunk file of three 4 MiB
@@ -14,9 +12,6 @@ import type { OwnerApi } from "./vaults";
 export const MiB = 1024 ** 2;
 export const CHUNK = 4 * MiB;
 export const TAG = 16;
-
-/** The chunk volume the API instances share (mounted read-write into the e2e runner). */
-export const BLOB_DIR = process.env.E2E_BLOB_DIR ?? "/blobs";
 
 /** Deterministic, recognisable content: `marker` repeated, then a counter pattern, `size` bytes. */
 export function fileContent(size: number, marker: string): Buffer {
@@ -38,27 +33,20 @@ export function chunkLength(size: number, index: number): number {
   return index < count - 1 ? CHUNK + TAG : size - (count - 1) * CHUNK + TAG;
 }
 
-/** The chunk directory of a file item, and its chunk files. */
-export const itemDir = (vaultId: string, itemId: string) => path.join(BLOB_DIR, vaultId, itemId);
-
+/** The stored chunks of a file item, by index name ("0", "1", …), sorted. */
 export async function chunkFiles(vaultId: string, itemId: string): Promise<string[]> {
-  const dir = itemDir(vaultId, itemId);
-  if (!existsSync(dir)) return [];
-  return (await readdir(dir)).sort();
+  const prefix = `chunks/${vaultId}/${itemId}/`;
+  return (await listKeys(prefix)).map((key) => key.slice(prefix.length)).sort();
 }
 
-export const vaultDirExists = (vaultId: string) => existsSync(path.join(BLOB_DIR, vaultId));
+/** Whether any chunk of the vault is stored. */
+export const vaultHasChunks = async (vaultId: string) =>
+  (await listKeys(`chunks/${vaultId}/`)).length > 0;
 
 /** Every stored chunk of a vault, concatenated (to look for plaintext). */
 export async function storedBytes(vaultId: string): Promise<Buffer> {
   const parts: Buffer[] = [];
-  const root = path.join(BLOB_DIR, vaultId);
-  if (!existsSync(root)) return Buffer.alloc(0);
-  for (const item of await readdir(root)) {
-    for (const chunk of await readdir(path.join(root, item))) {
-      parts.push(await readFile(path.join(root, item, chunk)));
-    }
-  }
+  for (const key of await listKeys(`chunks/${vaultId}/`)) parts.push(await getObject(key));
   return Buffer.concat(parts);
 }
 
@@ -78,26 +66,25 @@ export function receivedIndices(bitmap: Buffer, count: number): number[] {
   return out;
 }
 
-/** Changes one byte of a stored chunk in place. */
+/** Changes one byte of a stored chunk in storage; returns the restore. */
 export async function tamperChunk(vaultId: string, itemId: string, index: number) {
-  const file = path.join(itemDir(vaultId, itemId), String(index));
-  const bytes = await readFile(file);
+  const key = chunkKey(vaultId, itemId, index);
+  const bytes = await getObject(key);
   const original = Buffer.from(bytes);
   bytes[100] ^= 0x01;
-  await writeFile(file, bytes);
-  return () => writeFile(file, original);
+  await putObject(key, bytes);
+  return () => putObject(key, original);
 }
 
-/** Swaps two stored chunks (same length: two full chunks). */
+/** Swaps two stored chunks (same length: two full chunks); returns the restore. */
 export async function swapChunks(vaultId: string, itemId: string, a: number, b: number) {
-  const fa = path.join(itemDir(vaultId, itemId), String(a));
-  const fb = path.join(itemDir(vaultId, itemId), String(b));
-  const [ba, bb] = [await readFile(fa), await readFile(fb)];
-  await writeFile(fa, bb);
-  await writeFile(fb, ba);
+  const [ka, kb] = [chunkKey(vaultId, itemId, a), chunkKey(vaultId, itemId, b)];
+  const [ba, bb] = [await getObject(ka), await getObject(kb)];
+  await putObject(ka, bb);
+  await putObject(kb, ba);
   return async () => {
-    await writeFile(fa, ba);
-    await writeFile(fb, bb);
+    await putObject(ka, ba);
+    await putObject(kb, bb);
   };
 }
 

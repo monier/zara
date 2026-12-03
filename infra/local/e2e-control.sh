@@ -10,15 +10,16 @@
 #   control/<id>.request   one line: <action> [service ...]
 #   control/<id>.done      written when finished: the exit status, then any message
 #
-# Actions: restart | stop | start (services: api, api-peer), logs (writes logs/containers/api.log
-# with the logs of api and api-peer, oldest first).
+# Actions: restart | stop | start (services: api, api-peer, and s3 — the chunk storage, for the
+# outage scenarios), logs (writes logs/containers/api.log with the logs of api and api-peer, oldest
+# first).
 #
 # Usage: e2e-control.sh <run-folder>   (the Compose command comes from $E2E_COMPOSE_CMD)
 set -u
 RUN="${1:?run folder}"
 CONTROL="$RUN/control"
 COMPOSE="${E2E_COMPOSE_CMD:?E2E_COMPOSE_CMD}"
-ALLOWED_SERVICES="api api-peer"
+ALLOWED_SERVICES="api api-peer s3"
 mkdir -p "$CONTROL" "$RUN/logs/containers"
 
 allowed() {

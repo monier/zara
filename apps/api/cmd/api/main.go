@@ -87,18 +87,27 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, migrator 
 		logger.Warn("web app not found; only the API is served", slog.String("webDir", cfg.WebDir))
 	}
 
-	health := services.NewHealthService([]services.DependencyProbe{database.NewProbe(pool)}, migrator, logger)
-	hasher := security.NewKeyedHasher(cfg.AppSecret)
-	// The one typed settings accessor; it also answers automatic approval (registration.autoApprove).
-	settings := services.NewSettingsService(pool)
-	policy := settings
-	// File chunks: a volume shared by every instance (BLOB_DIR). An instance that cannot write
-	// there refuses to start rather than take uploads it cannot keep.
-	blobStore, err := blobs.NewDiskStore(cfg.BlobDir)
+	// File chunks: one private bucket of an S3-compatible service shared by every instance
+	// (temp/s3-storage/plan.md). An instance that cannot write there within 30 s refuses to start
+	// rather than take uploads it cannot keep; afterwards the bucket is a readiness dependency.
+	if cfg.Storage.AllowHTTP {
+		logger.Warn("ZARA_DEV_S3_HTTP is enabled: the chunk storage endpoint is plain http (development and e2e only)")
+	}
+	blobStore, err := blobs.NewS3Store(ctx, blobs.S3Options{
+		Endpoint: cfg.Storage.Endpoint, Region: cfg.Storage.Region, Bucket: cfg.Storage.Bucket, Prefix: cfg.Storage.Prefix,
+		AccessKeyID: cfg.Storage.AccessKeyID, SecretAccessKey: cfg.Storage.SecretAccessKey, ForcePathStyle: cfg.Storage.ForcePathStyle,
+	}, logger)
 	if err != nil {
 		logger.Error("refusing to start", slog.String("error", err.Error()))
 		return 1
 	}
+	logger.Info("chunk storage ready", slog.String("storage", cfg.Storage.String()))
+
+	health := services.NewHealthService([]services.DependencyProbe{database.NewProbe(pool), blobStore}, migrator, logger)
+	hasher := security.NewKeyedHasher(cfg.AppSecret)
+	// The one typed settings accessor; it also answers automatic approval (registration.autoApprove).
+	settings := services.NewSettingsService(pool)
+	policy := settings
 	files := services.NewFileService(pool, settings, blobStore, logger)
 
 	// Retention jobs (plan section 9.2): River workers and periodic jobs, durable in PostgreSQL.

@@ -31,7 +31,13 @@ Read once in `internal/framework/config`. Secrets go through `SecretProvider`
 | `LOG_LEVEL` | no (`info`) | `verbose`, `debug`, `info`, `warning`, `error` |
 | `TRUSTED_PROXY_HEADER` | no (empty) | Header carrying the client address set by a reverse proxy (e.g. `X-Forwarded-For`); empty = the connection peer is the client |
 | `TRUSTED_PROXY_CIDRS` | with the header | Comma-separated networks of the proxies allowed to set it; the header of any other peer is ignored |
-| `BLOB_DIR` | no (`/data/blobs`) | Folder of file chunk ciphertext: a volume shared by every instance of one schema (the retention job deletes folders with no vault row in `DB_SCHEMA`, so two schemas never share one `BLOB_DIR`). Created if absent; the API refuses to start when it is not writable |
+| `S3_ENDPOINT` | yes | Base URL of the S3-compatible service holding file chunk ciphertext; `https` only, unless `ZARA_DEV_S3_HTTP=enabled` |
+| `S3_REGION` | yes | Signing region |
+| `S3_BUCKET` | yes | The existing private bucket (the API never creates it). The API refuses to start until it answers and accepts a probe write (30 s of retries); then it is a readiness dependency |
+| `S3_PREFIX` | no (empty) | Key prefix ending in `/`. One prefix per schema: the retention job deletes keys with no vault or item row in `DB_SCHEMA`, so two schemas never share one prefix |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | yes | The bucket's credentials, through `SecretProvider`; never logged (`StorageConfig.String` omits them, masking covers their names). Least privilege: Put/Get/DeleteObject and ListBucket on the bucket and prefix |
+| `S3_FORCE_PATH_STYLE` | no (`false`) | `true` for most self-hosted services |
+| `ZARA_DEV_S3_HTTP` | no (empty) | `enabled` only in the infra/local Compose files: accept the plain `http` local gateway. Any other value refuses to start |
 | `PUBLIC_URL` | for single sign-on | The instance's own origin as browsers reach it (e.g. `https://zara.example`; origin only). The redirect URI is `PUBLIC_URL` + `/api/v1/auth/oidc/callback`, never derived from a request header. Empty: single sign-on is unavailable (no button, the Settings card says so) |
 | `ZARA_DEV_OIDC_HTTP` | no (empty) | `enabled` only in the infra/local Compose files: accept `http` issuers (the OIDC simulator). Production requires `https` issuers and endpoints. Any other value refuses to start |
 | `ZARA_E2E_TEST_CLOCK` | no (empty) | `enabled` only in `infra/local/docker-compose.e2e.yaml`: the share-password clock adds the `settings` row `test.clockOffsetSeconds`. Any other value refuses to start; the image and the dev stack never set it |
@@ -109,10 +115,17 @@ Read once in `internal/framework/config`. Secrets go through `SecretProvider`
 
 ## Files
 
-- Chunk ciphertext lives behind `blobs.Store` (`internal/framework/blobs`): `DiskStore` under
-  `BLOB_DIR` (default `/data/blobs`, a Compose volume every instance mounts; the API refuses to
-  start when it cannot write there). Layout `<vault id>/<item id>/<index>`; a chunk is staged in a
-  private file and becomes visible by an atomic rename. Ids are validated as canonical UUIDs.
+- Chunk ciphertext lives behind `blobs.Store` (`internal/framework/blobs`): `S3Store`, one bucket of
+  an S3-compatible service (AWS SDK for Go v2, request checksums only when required, path style
+  optional). Layout `[prefix]chunks/<vault id>/<item id>/<index>`; a chunk is streamed (never held
+  whole, sent once as an unsigned payload) to `[prefix]staging/<vault>/<item>/<index>-<random>` and
+  becomes visible by a server-side copy under the vault lock, so a refused chunk never replaces a
+  stored one. Ids are validated as canonical UUIDs. Every method takes a context; calls without a
+  body have a 15 s deadline; storage failures wrap `blobs.ErrUnavailable` (=
+  `services.ErrStorageUnavailable`) and answer `503 STORAGE_UNAVAILABLE` with `Retry-After: 5`.
+  `S3Store` is also the `s3` readiness probe. Completion reads every chunk length in one listing
+  (`Sizes`). Tests run against a real gateway (`blobs/blobtest`, testcontainers, one random prefix
+  per test).
 - `services.FileService` (`DefaultFileService`): the upload session is the `vault_items` row
   (`state`, `chunk_count`, `chunks_received` bitmap, `file_size`, `declared_bytes`, `bytes`) —
   nothing in process memory, so any instance takes any chunk. `CreateFile` checks

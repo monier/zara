@@ -42,8 +42,13 @@ WHERE id = @id AND vault_id = @vault_id AND state = 'uploading'
 RETURNING bytes;
 
 -- name: ExistingVaultIDs :many
--- Which of @ids still have a vault row (expired or not): the others' chunk folders are orphans.
+-- Which of @ids still have a vault row (expired or not): the others' stored chunks are orphans.
 SELECT id FROM vaults WHERE id = ANY(@ids::uuid[]);
+
+-- name: ExistingItemIDs :many
+-- Which of @ids are still items of vault @vault_id: the others' stored chunks are orphans.
+-- Served by the primary key of vault_items (id), one probe per id.
+SELECT id FROM vault_items WHERE vault_id = @vault_id AND id = ANY(@ids::uuid[]);
 
 -- name: DeleteExpiredSessions :execrows
 DELETE FROM sessions WHERE expires_at <= now();
